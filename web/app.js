@@ -3421,11 +3421,16 @@
     const [y, m] = cur.ym.split("-").map(Number);
     const prev = by[m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`];
     const ly = by[`${y - 1}-${String(m).padStart(2, "0")}`];
+    const ly2 = by[`${y - 2}-${String(m).padStart(2, "0")}`];
+    const manual = cur.src === "manual";
     const diff = (v) => (v > 0 ? "＋" : v < 0 ? "−" : "±") + Math.abs(Math.round(v)).toLocaleString("ja-JP") + "円";
-    const cmp = [prev ? `前の月より 差し引き <b>${diff(cur.net_yen - prev.net_yen)}</b>（電気代 ${diff(cur.total_yen - prev.total_yen)}）` : null,
-      ly ? `去年の${m}月より 差し引き <b>${diff(cur.net_yen - ly.net_yen)}</b>（電気代 ${diff(cur.total_yen - ly.total_yen)}）` : null].filter(Boolean);
-    // 棒グラフ（古い月が左）。上：電気代、下：売電。押すとその月
-    const list = rows.slice(0, 13).reverse();
+    const line = (label, o) => `${label} 差し引き <b>${diff(cur.net_yen - o.net_yen)}</b>（電気代 ${diff(cur.total_yen - o.total_yen)}）`;
+    const cmp = [prev ? line("前の月より", prev) : null,
+      ly ? line(`1年前（${y - 1}年${m}月）より`, ly) : null,
+      ly2 ? line(`2年前（${y - 2}年${m}月）より`, ly2) : null].filter(Boolean);
+    const kwh = [cur.buy_kwh != null ? `買った電気 ${Math.round(cur.buy_kwh)}kWh` : null, cur.sell_kwh != null ? `売った電気 ${Math.round(cur.sell_kwh)}kWh` : null].filter(Boolean).join("・");
+    // 棒グラフ（古い月が左・2年分）。上：電気代、下：売電。押すとその月
+    const list = rows.slice(0, 25).reverse();
     const W = 640, H = 200, mid = 124, bw = W / list.length;
     const mx = Math.max(1, ...list.map((r) => Math.max(r.total_yen || 0, r.sell_yen || 0)));
     let g = `<line x1="0" x2="${W}" y1="${mid}" y2="${mid}" class="grid"/>`;
@@ -3434,24 +3439,52 @@
       const on = r.ym === cur.ym;
       g += `<g data-set="cmSel" data-id="${r.ym}" class="cmbar${on ? " sel" : ""}"><rect x="${i * bw}" y="0" width="${bw}" height="${H}" class="cmhit"/>
         <rect x="${x}" y="${mid - up}" width="${w}" height="${up}" class="cmcost"/><rect x="${x}" y="${mid}" width="${w}" height="${dn}" class="cmsell"/>
-        <text x="${i * bw + bw / 2}" y="${H - 6}" class="lbl" text-anchor="middle">${Number(r.ym.slice(5))}月</text></g>`;
+        ${list.length <= 13 || Number(r.ym.slice(5)) % 3 === 1 ? `<text x="${i * bw + bw / 2}" y="${H - 6}" class="lbl" text-anchor="middle">${Number(r.ym.slice(5)) === 1 ? r.ym.slice(2, 4) + "/" : ""}${Number(r.ym.slice(5))}月</text>` : ""}</g>`;
     });
     return `<div class="card cm">${head}
-      <div class="cmsel">${y}年${m}月${cur.partial ? "（記録は途中から）" : ""}${cur.src === "ha" ? "・Home Assistant の記録から計算" : ""}</div>
+      <div class="cmsel">${y}年${m}月${cur.partial ? "（記録は途中から）" : ""}${cur.src === "ha" ? "・Home Assistant の記録から計算" : manual ? "・検針票などから手で入れた値" : ""}</div>
       <div class="ekpis"><div class="ek"><span class="ekl">電気代</span><span class="ekv" style="color:#ef6c00">${yenFmt(cur.total_yen)}</span></div>
         <div class="ek"><span class="ekl">売電</span><span class="ekv" style="color:#1e88e5">${yenFmt(cur.sell_yen)}</span></div>
         <div class="ek"><span class="ekl">差し引き</span><span class="ekv">${yenFmt(cur.net_yen)}</span></div></div>
-      <div class="note">買った電気 ${Math.round(cur.buy_kwh)}kWh・売った電気 ${Math.round(cur.sell_kwh)}kWh（使用 ${yenFmt(cur.energy_yen)}＋基本料金 ${yenFmt(cur.basic_yen)}）</div>
+      <div class="note">${kwh}${manual ? "" : `（使用 ${yenFmt(cur.energy_yen)}＋基本料金 ${yenFmt(cur.basic_yen)}）`}</div>
       ${cmp.map((c) => `<div>${c}</div>`).join("")}
+      ${ly ? "" : `<div class="note">1年前（${y - 1}年${m}月）の記録がありません。下の「記録のない月を入れる」で検針票の金額を入れると比べられます。</div>`}
+      ${manual ? `<div><button class="tbtn" data-set="cmEdit" data-id="${cur.ym}">この月を直す</button> <button class="tbtn danger" data-set="cmDel" data-id="${cur.ym}">手で入れた値を消す</button></div>` : ""}
       ${cur.ym === rows[0].ym && d.month_estimate_yen != null ? `<div class="note">今月の電気代の見込み ${yenFmt(d.month_estimate_yen)}</div>` : ""}
       <svg viewBox="0 0 ${W} ${H}" class="chart cmchart" role="img" aria-label="月ごとの電気代（上）と売電（下）。棒を押すとその月を表示">${g}</svg>
       <div class="note">■ <span style="color:#ef6c00">電気代</span>　■ <span style="color:#1e88e5">売電</span>（棒を押すとその月）</div>
       <table class="cmt"><thead><tr><th>月</th><th>電気代（円）</th><th>売電（円）</th><th>差し引き（円）</th></tr></thead><tbody>
-      ${rows.slice(0, 13).map((r) => { const n = (v) => Math.round(v || 0).toLocaleString("ja-JP"); return `<tr data-set="cmSel" data-id="${r.ym}" class="${r.ym === cur.ym ? "sel" : ""}"><td>${r.ym.replace("-", "/")}${r.partial ? "＊" : ""}</td><td>${n(r.total_yen)}</td><td style="color:#1e88e5">${n(r.sell_yen)}</td><td>${n(r.net_yen)}</td></tr>`; }).join("")}
+      ${rows.map((r) => { const n = (v) => Math.round(v || 0).toLocaleString("ja-JP"); return `<tr data-set="cmSel" data-id="${r.ym}" class="${r.ym === cur.ym ? "sel" : ""}"><td>${r.ym.replace("-", "/")}${r.partial ? "＊" : ""}${r.src === "manual" ? "✎" : ""}</td><td>${n(r.total_yen)}</td><td style="color:#1e88e5">${n(r.sell_yen)}</td><td>${n(r.net_yen)}</td></tr>`; }).join("")}
       </tbody></table>
       ${rows.some((r) => r.partial) ? `<div class="note">＊ 記録がその月の途中からの月です（実際より少なく出ます）</div>` : ""}
+      ${rows.some((r) => r.src === "manual") ? `<div class="note">✎ 検針票などから手で入れた月です</div>` : ""}
       <div class="note">電気代は、選んだ料金プランの単価・燃料費調整額・再エネ賦課金で計算した目安です（請求額と少しずれることがあります）。売電額は売電単価 ${d.sell_price}円/kWh で計算しています。</div>
-      ${err}${refresh}</div>`;
+      ${d.backfill_running ? `<div class="note">Home Assistant の記録（2年分）を読んでいます。しばらくしてから「読み直す」を押すと増えます。</div>` : ""}
+      ${cmManualHTML(rows)}${err}${refresh}</div>`;
+  }
+  // 記録の無い月（Home Assistant に記録が無い昔の月など）を、検針票の金額から手で入れる
+  function cmManualHTML(rows) {
+    const e = S.cmEditRow;
+    if (!e) return `<button class="tbtn" data-set="cmAdd">✎ 記録のない月を入れる（検針票から）</button>`;
+    const have = new Set(rows.map((r) => r.ym));
+    const now = new Date(Date.now() + 9 * 3600e3);
+    const ch = [];
+    for (let i = 1; i <= 60; i++) { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)); ch.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`); }
+    const ym = e.ym || ch.find((c) => !have.has(c)) || ch[0];
+    const v = (k) => (e[k] != null ? esc(String(e[k])) : "");
+    return `<div class="card cmform"><b>検針票・電力会社のサイトの金額を入れる</b>
+      <label>月 <select id="cmYm">${ch.map((c) => `<option value="${c}" ${c === ym ? "selected" : ""}>${c.replace("-", "年")}月${have.has(c) ? "（記録あり）" : ""}</option>`).join("")}</select></label>
+      <label>電気代（円）<input id="cmTotal" inputmode="decimal" value="${v("total_yen")}"></label>
+      <label>売電額（円）<input id="cmSell" inputmode="decimal" value="${v("sell_yen")}"></label>
+      <label>買った kWh（任意）<input id="cmBuyK" inputmode="decimal" value="${v("buy_kwh")}"></label>
+      <label>売った kWh（任意）<input id="cmSellK" inputmode="decimal" value="${v("sell_kwh")}"></label>
+      <div class="note">電気代は請求額（税込・再エネ賦課金などを含む）。売電額は、その月の買取の金額（分からなければ空で 0円）。記録のある月に入れると、手で入れた値を使います。</div>
+      <div><button class="tbtn primary" data-set="cmSave">保存</button> <button class="tbtn" data-set="cmCancel">やめる</button></div></div>`;
+  }
+  async function cmSaveManual(body) {
+    try { S.costMonths = await solarApi("/cost-months/manual", body); S.cmErr = null; if (!body.delete) { S.cmSel = body.ym; S.cmEditRow = null; } flash(body.delete ? "手で入れた値を消しました" : "保存しました"); }
+    catch (e) { flash("保存できませんでした：" + e.message); }
+    renderCostMonths();
   }
 
   // ================= スマートフォンへのお知らせ（知らせる先・30分ごとの電気の上限） =================
@@ -4866,6 +4899,19 @@
       case "energyOpen": $("#energyDlg").classList.remove("hidden"); loadCostMonths(); return true;
       case "cmSel": S.cmSel = id; renderCostMonths(); return true;
       case "cmRefresh": loadCostMonths(true); return true;
+      case "cmAdd": S.cmEditRow = {}; renderCostMonths(); return true;
+      case "cmEdit": S.cmEditRow = Object.assign({}, ((S.costMonths && S.costMonths.months) || []).find((r) => r.ym === id) || { ym: id }); renderCostMonths(); return true;
+      case "cmCancel": S.cmEditRow = null; renderCostMonths(); return true;
+      case "cmDel": cmSaveManual({ ym: id, delete: true }); return true;
+      case "cmSave": {
+        const num = (sel) => { const t = ($(sel) || {}).value; if (t == null || String(t).trim() === "") return null; const n = Number(String(t).replace(/[,，円\s]/g, "")); return Number.isFinite(n) ? n : NaN; };
+        const b = { ym: $("#cmYm").value, total_yen: num("#cmTotal") };
+        if (b.total_yen == null || Number.isNaN(b.total_yen)) { flash("電気代を数字で入れてください"); return true; }
+        for (const [k, sel] of [["sell_yen", "#cmSell"], ["buy_kwh", "#cmBuyK"], ["sell_kwh", "#cmSellK"]]) {
+          const n = num(sel); if (Number.isNaN(n)) { flash("数字で入れてください"); return true; } if (n != null) b[k] = n;
+        }
+        cmSaveManual(b); return true;
+      }
       case "energyClose": $("#energyDlg").classList.add("hidden"); return true;
       case "thermoHours": openThermo(S.thermo.key, Number(id)); return true;
       case "thermoClose": S.thermo = null; renderThermoDialog(); return true;

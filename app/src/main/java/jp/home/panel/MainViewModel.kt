@@ -889,6 +889,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun costMonths(refresh: Boolean = false): JSONObject =
         if (refresh) serverCall("/cost-months/refresh", JSONObject()) else serverCall("/cost-months", null)
 
+    /** 記録の無い月の電気代・売電額を手で入れる（検針票から）。delete で消す */
+    suspend fun costManual(body: JSONObject): JSONObject = serverCall("/cost-months/manual", body)
+
     /** 目標の時刻に快適に：設定と、今日の計画・動き */
     suspend fun precond(): JSONObject = serverCall("/precond", null)
 

@@ -934,9 +934,39 @@ class TestCostMonths(SolarTestBase):
             cm = m["cost_months"]()
             got = {x["ym"]: x for x in cm["months"]}
             self.assertEqual(got["2026-10"]["src"], "ha")
+            # 2年前の同じ月まで（25か月）問い合わせる
+            asked = []
+
+            def req2(msgs, timeout=60):
+                if msgs[0]["type"] == "energy/get_prefs":
+                    return req(msgs)
+                asked.append(datetime.fromisoformat(msgs[0]["start_time"]).replace(tzinfo=None).strftime("%Y-%m"))
+                return [{}]
+            saved = m["energy"].pop("months_ha", None)
+            m["ha_month_backfill"](now, req2)
+            self.assertEqual(len(asked), 25)
+            self.assertEqual(asked[0], "2024-11")
+            m["energy"]["months_ha"] = saved
+            # 手で入れた月（検針票）はいちばん優先。消すと元に戻る
+            r = m["set_manual_month"]({"ym": "2024-11", "total_yen": "12345", "sell_yen": 2000, "buy_kwh": 410}, now)
+            self.assertEqual((r["net_yen"], r["src"], r["buy_kwh"]), (10345, "manual", 410.0))
+            m["set_manual_month"]({"ym": "2026-10", "total_yen": 9000}, now)
+            got = {x["ym"]: x for x in m["cost_months"]()["months"]}
+            self.assertEqual(got["2024-11"]["total_yen"], 12345)
+            self.assertEqual(got["2026-10"]["src"], "manual")
+            self.assertEqual(got["2026-10"]["sell_yen"], 0)
+            m["set_manual_month"]({"ym": "2026-10", "delete": True}, now)
+            got = {x["ym"]: x for x in m["cost_months"]()["months"]}
+            self.assertEqual(got["2026-10"]["src"], "ha")
+            for bad in ({"ym": "2026-12", "total_yen": 1}, {"ym": "2020-01", "total_yen": 1}, {"ym": "2026-13", "total_yen": 1},
+                        {"ym": "2026-01"}, {"ym": "2026-01", "total_yen": -5}, {"ym": "2026-01", "total_yen": "abc"},
+                        {"ym": "2026-01", "total_yen": True}, {"ym": "x", "total_yen": 1}):
+                with self.assertRaises(ValueError, msg=str(bad)):
+                    m["set_manual_month"](bad, now)
         finally:
             m["conf"].clear(); m["conf"].update(keep)
-            m["energy"].pop("months", None); m["energy"].pop("months_ha", None)
+            for k in ("months", "months_ha", "months_manual"):
+                m["energy"].pop(k, None)
 
 
 class TestPrecond(SolarTestBase):

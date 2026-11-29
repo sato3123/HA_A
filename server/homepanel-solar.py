@@ -1900,7 +1900,7 @@ def update_months():
             if old and not old.get("partial") and r.get("partial"):
                 continue
             ms[ym] = r
-        for k in sorted(ms)[:-25]:
+        for k in sorted(ms)[:-MONTHS_KEEP]:
             del ms[k]
         save_json(ENERGY_PATH, energy)
 
@@ -1926,8 +1926,13 @@ def _energy_stat_ids(prefs):
     return buy, sell, gen
 
 
+MONTHS_BACK = 25     # Home Assistant の記録から読む月の数（今月＋2年前の同じ月まで）
+MONTHS_KEEP = 37     # 残しておく月の数（3年分）
+
+
 def ha_month_backfill(now=None, request=None):
-    """Home Assistant の長期統計（1時間ごと）から、直近13か月の月ごとの電気代を計算して残す（1日1回）"""
+    """Home Assistant の長期統計（1時間ごと）から、直近25か月（2年前の同じ月まで）の月ごとの電気代を計算して残す（1日1回）。
+    計算できた前の月は残し、次からは読まない（記録が無かった月は1日1回だけ確かめ直す）"""
     request = request or ha_ws_request
     now = now or datetime.now()
     prefs, = request([{"type": "energy/get_prefs"}])
@@ -1938,7 +1943,7 @@ def ha_month_backfill(now=None, request=None):
         have = dict(energy.get("months_ha") or {})
     y, m = now.year, now.month
     months = []
-    for _ in range(13):
+    for _ in range(MONTHS_BACK):
         months.append((y, m))
         y, m = (y - 1, 12) if m == 1 else (y, m - 1)
     cur = now.strftime("%Y-%m")
@@ -1974,13 +1979,82 @@ def ha_month_backfill(now=None, request=None):
     with lock:
         mh = energy.setdefault("months_ha", {})
         mh.update(out)
-        for k in sorted(mh)[:-25]:
+        for k in sorted(mh)[:-MONTHS_KEEP]:
             del mh[k]
         save_json(ENERGY_PATH, energy)
     return out
 
 
-months_state = {"backfill_at": 0, "backfill_error": None}
+months_state = {"backfill_at": 0, "backfill_error": None, "running": False}
+
+
+def run_month_backfill():
+    """Home Assistant の記録から読む（同時に2つは動かさない）。読めた月の数"""
+    with lock:
+        if months_state.get("running"):
+            return None
+        months_state["running"] = True
+    try:
+        months_state["backfill_at"] = time.time()
+        out = ha_month_backfill()
+        months_state["backfill_error"] = None
+        return len(out)
+    except Exception as e:
+        months_state["backfill_error"] = str(e)
+        print("Home Assistant の記録からの月ごとの電気代でエラー:", e, flush=True)
+        return None
+    finally:
+        months_state["running"] = False
+
+
+_YM_RE = re.compile(r"^(\d{4})-(\d{2})$")
+
+
+def set_manual_month(b, now=None):
+    """検針票などから、記録の無い月の電気代・売電額を手で入れる（消すときは delete）"""
+    now = now or datetime.now()
+    ym = str(b.get("ym") or "")
+    mm = _YM_RE.match(ym)
+    if not mm or not 1 <= int(mm.group(2)) <= 12:
+        raise ValueError("月は 2025-04 の形で選んでください")
+    y, m = int(mm.group(1)), int(mm.group(2))
+    if (y, m) > (now.year, now.month) or (now.year - y) * 12 + (now.month - m) > 60:
+        raise ValueError("入れられるのは、今月から5年前までです")
+    with lock:
+        man = energy.setdefault("months_manual", {})
+        if b.get("delete"):
+            man.pop(ym, None)
+            save_json(ENERGY_PATH, energy)
+            return None
+
+        def num(k, hi, need=False):
+            v = b.get(k)
+            if v in (None, ""):
+                if need:
+                    raise ValueError("電気代を入れてください")
+                return None
+            if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+                raise ValueError(f"{k} は数字で入れてください")
+            try:
+                v = float(v)
+            except ValueError:
+                raise ValueError(f"{k} は数字で入れてください")
+            if not 0 <= v <= hi:
+                raise ValueError(f"{k} は 0〜{hi:,.0f} の範囲で入れてください")
+            return v
+        total = num("total_yen", 1_000_000, True)
+        sell = num("sell_yen", 1_000_000) or 0.0
+        r = {"ym": ym, "total_yen": int(round(total)), "sell_yen": int(round(sell)),
+             "net_yen": int(round(total - sell)), "src": "manual", "at": int(time.time())}
+        for k in ("buy_kwh", "sell_kwh"):
+            v = num(k, 100_000)
+            if v is not None:
+                r[k] = round(v, 1)
+        man[ym] = r
+        for k in sorted(man)[:-61]:
+            del man[k]
+        save_json(ENERGY_PATH, energy)
+        return r
 
 
 def months_loop():
@@ -1990,29 +2064,26 @@ def months_loop():
         except Exception as e:
             print("月ごとの電気代でエラー:", e, flush=True)
         if time.time() - months_state["backfill_at"] > 86400 and conf.get("ha_token") and conf.get("tariff_plan"):
-            months_state["backfill_at"] = time.time()
-            try:
-                ha_month_backfill()
-                months_state["backfill_error"] = None
-            except Exception as e:
-                months_state["backfill_error"] = str(e)
-                print("Home Assistant の記録からの月ごとの電気代でエラー:", e, flush=True)
+            run_month_backfill()
         time.sleep(1800)
 
 
 def cost_months():
-    """月ごとの電気代・売電額・差し引き（新しい月が先）。サーバーの記録が月の初めからあればそれを、なければ Home Assistant の記録"""
+    """月ごとの電気代・売電額・差し引き（新しい月が先）。手で入れた月（検針票）があればそれを、
+    なければサーバーの記録が月の初めからある月はそれを、なければ Home Assistant の記録"""
     with lock:
         srv = dict(energy.get("months") or {})
         ha = dict(energy.get("months_ha") or {})
+        man = dict(energy.get("months_manual") or {})
     out = []
-    for ym in sorted(set(srv) | set(ha), reverse=True)[:25]:
+    for ym in sorted(set(srv) | set(ha) | set(man), reverse=True)[:MONTHS_KEEP]:
         a, b = srv.get(ym), ha.get(ym)
-        pick = a if a and not a.get("partial") else b if b else a
+        pick = man.get(ym) or (a if a and not a.get("partial") else b if b else a)
         out.append(pick)
     c = cost_summary_safe() or {}
     return {"months": out, "plan": c.get("plan"), "sell_price": float(conf.get("tariff_sell") or 0),
-            "month_estimate_yen": c.get("month_estimate_yen"), "backfill_error": months_state.get("backfill_error")}
+            "month_estimate_yen": c.get("month_estimate_yen"), "backfill_error": months_state.get("backfill_error"),
+            "backfill_running": bool(months_state.get("running")), "months_back": MONTHS_BACK}
 
 
 def tariff_list():
@@ -5096,14 +5167,18 @@ class Api(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._ok({"error": str(e)}, 400)
         if p == "/cost-months/refresh":
-            # 月ごとの電気代：Home Assistant の記録から今すぐ読み直す
-            try:
-                months_state["backfill_at"] = time.time()
-                ha_month_backfill()
-                months_state["backfill_error"] = None
-            except Exception as e:
-                months_state["backfill_error"] = str(e)
+            # 月ごとの電気代：Home Assistant の記録から今すぐ読み直す（2年分を初めて読むときは時間がかかるので、20秒で一度返す）
+            t = threading.Thread(target=run_month_backfill, daemon=True)
+            t.start()
+            t.join(20)
             update_months()
+            return self._ok(cost_months())
+        if p == "/cost-months/manual":
+            try:
+                set_manual_month(b)
+            except ValueError as e:
+                return self._ok({"error": str(e)}, 400)
+            log(f"月ごとの電気代を手で入れました：{b.get('ym')}" + ("（削除）" if b.get("delete") else ""))
             return self._ok(cost_months())
         if p == "/retry":
             log("手動で設定をやり直します")
