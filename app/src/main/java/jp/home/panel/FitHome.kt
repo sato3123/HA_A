@@ -45,7 +45,7 @@ fun RoomMasonry(
             val i = heights.indices.minByOrNull { heights[it] } ?: 0
             buckets[i].add(sec)
             // カメラは映像を出すので、行4つ分ほどの高さ
-            heights[i] += 2 + sec.second.sumOf { if (it.domain == "camera") 4 else 1 }
+            heights[i] += 2 + sec.second.size + 3 * sec.second.count { it.domain == "camera" }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             buckets.forEach { b ->
