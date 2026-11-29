@@ -143,6 +143,19 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
                     androidx.compose.material3.Switch(checked = simple, onCheckedChange = { vm.setSimpleMode(it) })
                 }
             }
+            // ---- ホームの並べ方 ----
+            item { SectionTitle("ホームの並べ方") }
+            item {
+                val hl by vm.homeLayout.collectAsState()
+                Column {
+                    HelpText("「1画面に収める」は、左に時計・電気・温度・予定を小さくまとめ、右に部屋ごとのカードを横に並べて、機器を1行ずつ出します（行の右端でオン・オフ、行を押すとくわしい操作）。タブレット1枚でスクロールせずに見渡せます。", style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("auto" to "自動（横向きのタブレットは1画面）", "fit" to "いつも1画面に収める", "normal" to "今までどおり（大きなタイル）").forEach { (k, l) ->
+                            androidx.compose.material3.FilterChip(hl == k, { vm.setHomeLayout(k) }, { Text(l) })
+                        }
+                    }
+                }
+            }
             // ---- 表示のユーザー ----
             item { SectionTitle("表示のユーザー（家族ごとの表示）") }
             item { ProfileSettings(vm) }
@@ -349,6 +362,9 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
         }
 
         if (page == "connection") {
+            // ---- ホームパネルのサーバー ----
+            item { SectionTitle("ホームパネルのサーバー（Proxmox のコンテナ）") }
+            item { ServerAddressCard(vm) }
             // ---- 外出先 ----
             item { SectionTitle("外出先からの接続（Home Assistant Cloud）") }
             item {
@@ -675,7 +691,7 @@ val SETTINGS_MENU = listOf(
     MenuItem("screensaver", "🖼", "スクリーンセーバー", "Google フォトのアルバム、表示までの時間", adv = true),
     MenuItem("cameras","📷","カメラ","カメラを探して登録、2日分の記録と動きの分析", adv = true),
     MenuItem("echonet", "📡", "機器を直接つなぐ", "Home Assistant を通さずに、家の中からエアコン・エコキュートなどを操作（ECHONET Lite）", adv = true),
-    MenuItem("connection", "🌐", "外出先からの接続", "Home Assistant Cloud のリモートURL", adv = true),
+    MenuItem("connection", "🌐", "接続（サーバー・外出先）", "ホームパネルのサーバーの IP アドレス、Home Assistant Cloud のリモートURL"),
     MenuItem("account", "👤", "アカウント", "使っているアカウントの一覧、管理者ログイン、ログアウト", adv = true),
     MenuItem("oplog", "📜", "操作の記録", "だれが・いつ・何を操作したか", adv = true),
 )

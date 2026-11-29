@@ -168,6 +168,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** かんたん表示：ホーム画面を大きなボタンだけにする（家族・初めての人向け） */
     val simpleMode = MutableStateFlow(prefs.simpleMode)
+    val homeLayout = MutableStateFlow(prefs.homeLayout)
+    fun setHomeLayout(v: String) {
+        prefs.homeLayout = v
+        homeLayout.value = v
+    }
+
     fun setSimpleMode(on: Boolean) {
         prefs.simpleMode = on
         simpleMode.value = on
@@ -2981,6 +2987,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.shWhere = where; shWhere.value = where
         if (where == "server" && shByUs) viewModelScope.launch { ecoAuto("サーバーで動かすことにしたため") }
         solarWake.trySend(Unit)
+    }
+
+    /** 入力された「IP アドレス」「IP:ポート」「http://…」を http://ホスト[:ポート] にそろえる。おかしければ null */
+    fun normalizeServerAddr(input: String): String? {
+        val host = input.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
+        if (host.isEmpty() || host.contains('/') || host.contains(' ')) return null
+        val m = Regex("""^([A-Za-z0-9.\-]+)(?::(\d{1,5}))?$""").matchEntire(host) ?: return null
+        val name = m.groupValues[1]
+        val port = m.groupValues[2]
+        if (port.isNotEmpty() && port.toInt() !in 1..65535) return null
+        // 数字と点だけなら IPv4 として確かめる
+        if (name.all { it.isDigit() || it == '.' }) {
+            val parts = name.split('.')
+            if (parts.size != 4 || parts.any { it.isEmpty() || it.length > 3 || it.toInt() > 255 }) return null
+        }
+        return "http://$host"
+    }
+
+    /** そのアドレスのサーバーにつながるか試す（保存はしない）。つながれば null、だめなら理由 */
+    suspend fun testServerAddr(url: String): String? = try {
+        val token = serverAuthToken()
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url("$url/solar-api/auth-check").apply { token?.let { header("Authorization", "Bearer $it") } }.build()
+            serverHttp.newBuilder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS).readTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
+                .newCall(req).execute().use { r ->
+                    when {
+                        r.isSuccessful -> null
+                        r.code == 401 -> "つながりましたが、Home Assistant のログインを確かめられませんでした（Home Assistant につながってから試してください）"
+                        r.code == 404 || r.code == 502 -> "そのアドレスにホームパネルのサーバーが見つかりません (HTTP ${r.code})"
+                        else -> "サーバーから HTTP ${r.code} が返りました"
+                    }
+                }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        "つながりませんでした（${e.message ?: e.javaClass.simpleName}）"
+    }
+
+    /** ホームパネルのサーバー（Proxmox のコンテナ）のアドレスを手で変える。どの機能もこのアドレスを使う */
+    fun setServerAddr(url: String) {
+        if (url == shServer.value) return
+        prefs.shServer = url; shServer.value = url
+        solarWake.trySend(Unit)
+        if (url.isNotBlank()) viewModelScope.launch { runCatching { loadLive() } }
     }
 
     /** サーバー用（https への転送はたどらない） */

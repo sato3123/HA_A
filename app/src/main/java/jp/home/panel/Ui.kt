@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -248,9 +250,86 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
     val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> GridItemSpan =
         { GridItemSpan(it.maxLineSpan) }
 
+    // 1画面に収める並べ方（横向きのタブレット）：左に時計・電気・温度・予定、右に部屋ごとのカード
+    val homeLayout by vm.homeLayout.collectAsState()
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val fit = !simple && when (homeLayout) {
+        "fit" -> cfg.screenWidthDp >= 600
+        "normal" -> false
+        else -> cfg.screenWidthDp >= 840 && cfg.screenWidthDp > cfg.screenHeightDp
+    }
+    val topBar: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp)) {
+            ConnectionBadge(conn, route, showLabel = !compact)
+            if (profiles.size > 1) ProfileSwitcher(profiles, profile) { vm.switchProfile(it) }
+            Spacer(Modifier.weight(1f))
+            CtlModeButton(vm, compact)
+            ClimateQuickButton(vm, compact)
+            if (!clockShown) mic()
+            TopButton("？", "使い方", compact) { showHelp = true }
+            TopButton("⏱", "タイマー", compact) { showTimers = true }
+            TopButton("⏰", "自動化", compact) { showAuto = true }
+            TopButton("⚙", "設定", compact) { showSettings = true }
+        }
+    }
+    val roomClimate: (Room, List<Entity>) -> String = { room, list ->
+        val t = thermos.firstOrNull { it.tempEntity != null && roomKeyOf(it.tempEntity, overrides, areas, rooms) == room.key && it.temperature != null }
+        val ac = if (t == null) list.firstOrNull { it.domain == "climate" && it.attributes.num("current_temperature") != null } else null
+        listOfNotNull(
+            (t?.temperature ?: ac?.attributes?.num("current_temperature"))?.let { "🌡${fmt(Math.round(it * 10) / 10.0)}℃" },
+            (t?.humidity ?: ac?.attributes?.num("current_humidity"))?.let { "💧${Math.round(it)}%" },
+        ).joinToString(" ")
+    }
+
     // 上の端で下に引っぱると、機器の状態・電気・予定などを読み直す
     val refreshing by vm.refreshing.collectAsState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refreshAll() }, modifier = Modifier.fillMaxSize()) {
+    if (fit) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            topBar()
+            UpdateCard(vm, showWhenIdle = false)
+            SetupGuideCard(vm) { p -> settingsPage = p; showSettings = true }
+            message?.let { m -> Text(m, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val visible = profile.sections.filter { it.visible }
+                // 左：要点だけ（電気は小さい表示）
+                Column(
+                    Modifier.width(if (cfg.screenWidthDp >= 1100) 340.dp else 300.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    visible.forEach { sp ->
+                        when (sp.section) {
+                            HomeSection.CLOCK -> ClockWeather(weather, forecast) { mic() }
+                            HomeSection.ENERGY -> EnergySummaryCard(vm, onOpen = { showEnergyDetail = true }, dense = true)
+                            HomeSection.THERMO -> ThermoStrip(vm)
+                            HomeSection.CALENDAR -> CalendarStrip(vm, onOpen = { showCalendar = true })
+                            HomeSection.TIMERS -> TimerStrip(vm, onOpen = { showTimers = true })
+                            HomeSection.AUTOMATIONS -> AutomationQuick(vm)
+                            HomeSection.DEVICES -> {}
+                        }
+                    }
+                }
+                // 右：機器（部屋ごとのカードを横に並べる）
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GroupButtons(vm, compact)
+                    if (visible.any { it.section == HomeSection.DEVICES }) {
+                        if (entities.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                if (conn == Conn.CONNECTED) Text("表示する機器がありません（⚙ 設定 から選べます）") else CircularProgressIndicator()
+                            }
+                        } else {
+                            val keyOf = { e: Entity -> roomKeyOf(e.entityId, overrides, areas, rooms) }
+                            val secs = groupByRoom(entities, rooms, keyOf)
+                            RoomMasonry(if (secs.size > 1) secs else listOf(null to entities), roomClimate, vm) { detailId = it.entityId }
+                        }
+                    }
+                }
+            }
+        }
+    } else
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (compact) 150.dp else 140.dp),
         contentPadding = PaddingValues(if (compact) 8.dp else 12.dp),
@@ -259,20 +338,7 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
         modifier = Modifier.fillMaxSize(),
     ) {
         // ---- 上部：接続状態・表示のユーザー・ボタン（いつも表示） ----
-        item(span = { full(this) }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp)) {
-                ConnectionBadge(conn, route, showLabel = !compact)
-                if (profiles.size > 1) ProfileSwitcher(profiles, profile) { vm.switchProfile(it) }
-                Spacer(Modifier.weight(1f))
-                CtlModeButton(vm, compact)
-                ClimateQuickButton(vm, compact)
-                if (!clockShown) mic()
-                TopButton("？", "使い方", compact) { showHelp = true }
-                TopButton("⏱", "タイマー", compact) { showTimers = true }
-                TopButton("⏰", "自動化", compact) { showAuto = true }
-                TopButton("⚙", "設定", compact) { showSettings = true }
-            }
-        }
+        item(span = { full(this) }) { topBar() }
         item(span = { full(this) }) { UpdateCard(vm, showWhenIdle = false) }
         item(span = { full(this) }) { SetupGuideCard(vm) { p -> settingsPage = p; showSettings = true } }
         item(span = { full(this) }) { GroupButtons(vm, compact) }

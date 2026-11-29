@@ -299,6 +299,11 @@ class UiPrefs(context: Context) {
         get() = p.getBoolean("help_shown", false)
         set(v) = p.edit().putBoolean("help_shown", v).apply()
 
+    /** ホームの並べ方：auto（横向きのタブレットは1画面に収める）/ fit（いつも1画面）/ normal（今までどおり） */
+    var homeLayout: String
+        get() = p.getString("home_layout", "auto") ?: "auto"
+        set(v) = p.edit().putString("home_layout", v).apply()
+
     /** かんたん表示（大きなボタンだけ） */
     var simpleMode: Boolean
         get() = p.getBoolean("simple_mode", false)

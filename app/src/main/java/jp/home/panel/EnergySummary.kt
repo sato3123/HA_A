@@ -49,7 +49,15 @@ private val BUY = Color(0xFFEF5350)
 
 /** ホーム画面の「電気とお湯」：大きな数字を3〜4つと、いちばん大事なことを1行だけ。押すと、くわしい情報 */
 @Composable
-fun EnergySummaryCard(vm: MainViewModel, onOpen: () -> Unit) {
+fun EnergySummaryCard(vm: MainViewModel, onOpen: () -> Unit, dense: Boolean = false) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalDenseEnergy provides dense) { EnergySummaryBody(vm, onOpen, dense) }
+}
+
+/** 1画面に収める表示のときは、数字と余白を小さくする */
+private val LocalDenseEnergy = androidx.compose.runtime.compositionLocalOf { false }
+
+@Composable
+private fun EnergySummaryBody(vm: MainViewModel, onOpen: () -> Unit, dense: Boolean) {
     val server by vm.shServer.collectAsState()
     // いまの値（10秒ごと）は、このカードが見えている間だけ読む（今までの LiveStrip と同じしくみ）
     DisposableEffect(server) {
@@ -115,9 +123,9 @@ fun EnergySummaryCard(vm: MainViewModel, onOpen: () -> Unit) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "電気とお湯。押すとくわしい情報を開きます" },
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(horizontal = if (dense) 12.dp else 16.dp, vertical = if (dense) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 10.dp)) {
             if (kpis.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(if (dense) 14.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(if (dense) 4.dp else 10.dp)) {
                     kpis.forEach { it() }
                 }
             }
@@ -184,10 +192,11 @@ private fun BoostRow(vm: MainViewModel, h: MainViewModel.SolarHeatView) {
 
 @Composable
 private fun Kpi(label: String, value: String, unit: String, color: Color?, bar: Int? = null) {
-    Column(Modifier.widthIn(min = 76.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val dense = LocalDenseEnergy.current
+    Column(Modifier.widthIn(min = if (dense) 56.dp else 76.dp), verticalArrangement = Arrangement.spacedBy(if (dense) 0.dp else 2.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = color ?: MaterialTheme.colorScheme.onSurface)
+            Text(value, fontSize = if (dense) 20.sp else 26.sp, fontWeight = FontWeight.SemiBold, color = color ?: MaterialTheme.colorScheme.onSurface)
             Text(unit, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
         }
         bar?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.widthIn(min = 76.dp, max = 120.dp).height(4.dp)) }
