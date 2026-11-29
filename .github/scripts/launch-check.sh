@@ -32,7 +32,11 @@ restart_with_prefs() {
   local content
   content=$(cat)
   adb shell am force-stop $PKG < /dev/null
-  printf '%s\n' "$content" | adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cat > shared_prefs/ui_prefs.xml'"
+  # Android 5.1 の adb shell は標準入力の終わりを伝えないので、いったん端末に置いてから写す
+  printf '%s\n' "$content" > prefs-$FORM.xml
+  adb push prefs-$FORM.xml /data/local/tmp/hp_prefs.xml < /dev/null >/dev/null || fail "設定ファイルを送れませんでした"
+  adb shell chmod 644 /data/local/tmp/hp_prefs.xml < /dev/null
+  timeout 60 adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cat /data/local/tmp/hp_prefs.xml > shared_prefs/ui_prefs.xml'" < /dev/null
   adb shell "run-as $PKG cat shared_prefs/ui_prefs.xml" < /dev/null | grep -q "<map>" || fail "設定ファイルを書き込めませんでした"
   adb logcat -c < /dev/null
   adb shell am start -W -n $PKG/.MainActivity < /dev/null || fail "起動できませんでした"
