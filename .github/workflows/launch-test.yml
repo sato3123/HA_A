@@ -25,6 +25,9 @@ jobs:
             profile: pixel_3a     # 1080x2220（幅 約393dp）
           - form: tablet
             profile: pixel_c      # 2560x1800（幅 約1280dp。Fire HD 8 の横向きに近い広さ）
+          - form: fire5
+            profile: Nexus 7      # 1280x800・tvdpi（Fire HD 8 第7世代 SX034QT と同じ画面）
+            api: 22               # Fire OS 5 = Android 5.1
     steps:
       - uses: actions/checkout@v5
 
@@ -47,13 +50,13 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # Fire HD 8（第10世代）と同じ Android 9 で試す
+      # Fire HD 8（第10世代）と同じ Android 9 と、第7世代（SX034QT・Fire OS 5）と同じ Android 5.1 で試す
       - name: Launch on emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
           FORM: ${{ matrix.form }}
         with:
-          api-level: 28
+          api-level: ${{ matrix.api || 28 }}
           arch: x86_64
           target: default
           profile: ${{ matrix.profile }}

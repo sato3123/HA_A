@@ -22,7 +22,8 @@ check() {
     grep -A 30 "FATAL EXCEPTION" logcat-$FORM.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
     fail "アプリが止まりました（$label）"
   fi
-  adb shell pidof $PKG < /dev/null >/dev/null || fail "アプリが動いていません（$label）"
+  # Android 5.1 には pidof が無いので ps でも確かめる
+  { adb shell pidof $PKG < /dev/null 2>/dev/null | grep -q '[0-9]' || adb shell ps < /dev/null | grep -q " $PKG"; } || fail "アプリが動いていません（$label）"
   echo "::notice::[$FORM] $label：アプリは動いています"
 }
 

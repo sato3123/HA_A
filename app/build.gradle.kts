@@ -10,8 +10,8 @@ android {
 
     defaultConfig {
         applicationId = "jp.home.panel"
-        // Fire HD 8 第10世代 = Fire OS 7 (Android 9 / API 28)、第12世代 = Fire OS 8 (Android 11)
-        minSdk = 28
+        // Fire HD 8 第7世代（SX034QT）= Fire OS 5 (Android 5.1 / API 22)、第10世代 = Fire OS 7 (Android 9)、第12世代 = Fire OS 8 (Android 11)
+        minSdk = 22
         targetSdk = 34
         // GitHub Actions の実行番号がそのままバージョン番号になる（ローカルビルドは 1）
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
@@ -46,11 +46,18 @@ android {
         }
     }
     compileOptions {
+        // java.time など新しい Java の部品を、古い Android（Fire OS 5）でも使えるようにする
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+    lint {
+        // 古い Android（Fire OS 5 = API 22）に無い部品を使ったら、ビルドを止める
+        fatal += "NewApi"
+        checkReleaseBuilds = true
     }
     buildFeatures {
         compose = true
@@ -83,6 +90,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     // 家族に配る招待の QR コード
     implementation("com.google.zxing:core:3.5.3")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.2")
     testImplementation("junit:junit:4.13.2")
     // 単体テストで org.json を本物で動かす（Android の org.json は単体テストでは中身が無いため）
     testImplementation("org.json:json:20240303")

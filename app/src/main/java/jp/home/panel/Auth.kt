@@ -1,6 +1,7 @@
 package jp.home.panel
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
@@ -24,13 +25,19 @@ data class Tokens(val access: String, val refresh: String, val accessExpiresAt: 
  * パスワードは保存しない。リフレッシュトークンが生きている限り再ログイン不要。
  */
 class TokenStore(context: Context) {
-    private val prefs = EncryptedSharedPreferences.create(
-        context,
-        "secure_prefs",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
+    // Android 6 以上は EncryptedSharedPreferences、Fire OS 5（Android 5.1）は LegacySecurePrefs（どちらも端末の鍵で暗号化）
+    private val prefs: SharedPreferences =
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            EncryptedSharedPreferences.create(
+                context,
+                "secure_prefs",
+                MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+        } else {
+            LegacySecurePrefs(context, "secure_prefs_legacy")
+        }
 
     /** そのほかの秘密の値（直接つなぐカメラのパスワードなど） */
     fun secret(key: String): String? = prefs.getString("s_$key", null)
