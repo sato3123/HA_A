@@ -63,9 +63,20 @@ class SolarTestBase(unittest.TestCase):
                 return 200 if tok == "good" else 401
             return 404
         self.m["_ha_get_status"] = fake_status
+        # WebSocket での管理者の確認（ログのファイルが無い Home Assistant OS 用）。ふだんは「わからない」
+        self.ws_admin = set()
+        self.real_is_admin = self.m["ha_token_is_admin"]
+        self.m["ha_token_is_admin"] = lambda tok: tok in self.ws_admin
 
 
 class TestAuth(SolarTestBase):
+    def test_admin_by_websocket_when_error_log_missing(self):
+        # /api/error_log が無い（404）Home Assistant でも、auth/current_user の is_admin で管理者とわかる
+        self.assertFalse(self.m["check_ha_token"]("user", admin=True))
+        self.ws_admin.add("user")
+        self.m["_admin_cache"].clear()
+        self.assertTrue(self.m["check_ha_token"]("user", admin=True))
+
     def test_no_token_is_rejected_even_without_forwarded_header(self):
         self.assertFalse(self.m["request_authorized"](FakeHandler({})))
 
@@ -1292,6 +1303,45 @@ class TestHaWebSocket(SolarTestBase):
             self.assertEqual(calls, [("climate.el_192_168_1_12_013001", "set_temperature", {"hvac_mode": "heat", "temperature": 22})])
         finally:
             m["el_call"], m["ha_base_url"] = real
+            m["conf"].clear(); m["conf"].update(keep)
+            srv.close()
+
+
+class TestAdminByWebSocket(SolarTestBase):
+    def test_current_user_is_admin_with_users_token(self):
+        import socket as so, struct as st, threading as th, json as js
+        m = self.m
+        srv = so.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(2)
+        port = srv.getsockname()[1]
+        seen = []
+
+        def frame(obj):
+            d = js.dumps(obj).encode()
+            return bytes([0x81]) + (bytes([len(d)]) if len(d) < 126 else bytes([126]) + st.pack(">H", len(d))) + d
+
+        def fake_ha():
+            for admin in (True, False):
+                c, _ = srv.accept()
+                req = b""
+                while b"\r\n\r\n" not in req:
+                    req += c.recv(1)
+                c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+                c.sendall(frame({"type": "auth_required"}))
+                seen.append(m["_ws_recv"](c).get("access_token"))
+                c.sendall(frame({"type": "auth_ok"}))
+                q = m["_ws_recv"](c)
+                c.sendall(frame({"id": q["id"], "type": "result", "success": True, "result": {"name": "x", "is_admin": admin}}))
+                c.close()
+        th.Thread(target=fake_ha, daemon=True).start()
+        keep = dict(m["conf"]); real = m["ha_base_url"]
+        try:
+            m["conf"]["ha_token"] = "server-key"
+            m["ha_base_url"] = lambda: f"http://127.0.0.1:{port}"
+            self.assertTrue(self.real_is_admin("users-token"))
+            self.assertFalse(self.real_is_admin("users-token2"))
+            self.assertEqual(seen, ["users-token", "users-token2"], "サーバーの鍵ではなく、その人のトークンで確かめる")
+        finally:
+            m["ha_base_url"] = real
             m["conf"].clear(); m["conf"].update(keep)
             srv.close()
 

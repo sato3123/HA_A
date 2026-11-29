@@ -272,7 +272,7 @@ def _cache_put(cache, k):
 
 def check_ha_token(tok, admin=False):
     """Home Assistant のアクセストークンが使えるか（admin=True なら、Home Assistant の管理者のものか）を確かめる。
-    使えるかは /api/ が 200 を返すか、管理者かは管理者だけが読める /api/error_log が 200 を返すかで決める"""
+    使えるかは /api/ が 200 を返すか、管理者かは管理者だけが読める /api/error_log が 200 を返すか、WebSocket の is_admin で決める"""
     import hashlib
     if not tok or len(tok) > 4096 or not ha_base_url():
         return False
@@ -289,10 +289,84 @@ def check_ha_token(tok, admin=False):
     t = _admin_cache.get(k)
     if t and time.time() - t < AUTH_TTL_ADMIN:
         return True
-    if _ha_get_status("/api/error_log", tok) == 200:
+    if _ha_get_status("/api/error_log", tok) == 200 or ha_token_is_admin(tok):
         _cache_put(_admin_cache, k)
         return True
     return False
+
+
+def ha_token_is_admin(tok):
+    """そのトークンの人が Home Assistant の管理者か（WebSocket の auth/current_user の is_admin）。
+    Home Assistant OS ではログのファイルを作らない設定のことがあり、/api/error_log では確かめられないため。家の中の http だけ"""
+    import base64
+    import json as _json
+    import socket as _socket
+    import struct as _struct
+    import urllib.parse as up
+    base = ha_base_url()
+    u = up.urlparse(base)
+    if u.scheme != "http" or not u.hostname:
+        return False
+
+    def send(sock, obj):
+        data = _json.dumps(obj).encode()
+        mask = os.urandom(4)
+        n = len(data)
+        head = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + _struct.pack(">H", n))
+        sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def exact(sock, n):
+        buf = b""
+        while len(buf) < n:
+            c = sock.recv(n - len(buf))
+            if not c:
+                raise ConnectionError("切れました")
+            buf += c
+        return buf
+
+    def recv(sock):
+        while True:
+            b1, b2 = exact(sock, 2)
+            n = b2 & 0x7F
+            if n == 126:
+                n = _struct.unpack(">H", exact(sock, 2))[0]
+            elif n == 127:
+                n = _struct.unpack(">Q", exact(sock, 8))[0]
+            mask = exact(sock, 4) if b2 & 0x80 else None
+            data = exact(sock, n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if b1 & 0x0F == 1:
+                return _json.loads(data.decode())
+    try:
+        port = u.port or 80
+        sock = _socket.create_connection((u.hostname, port), timeout=8)
+        try:
+            key = base64.b64encode(os.urandom(16)).decode()
+            sock.sendall((f"GET /api/websocket HTTP/1.1\r\nHost: {u.hostname}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            head = b""
+            while b"\r\n\r\n" not in head:
+                c = sock.recv(1)
+                if not c:
+                    return False
+                head += c
+            if b" 101 " not in head.split(b"\r\n")[0]:
+                return False
+            recv(sock)
+            send(sock, {"type": "auth", "access_token": tok})
+            if recv(sock).get("type") != "auth_ok":
+                return False
+            send(sock, {"id": 1, "type": "auth/current_user"})
+            while True:
+                r = recv(sock)
+                if r.get("type") == "result" and r.get("id") == 1:
+                    return bool(r.get("success")) and (r.get("result") or {}).get("is_admin") is True
+        finally:
+            sock.close()
+    except Exception as e:
+        print("管理者かどうかを確かめられませんでした:", e, flush=True)
+        return False
 
 
 # このサーバーの中での作業（コンソールでの確認など）用のトークン。root と このサービスだけが読める（0600）

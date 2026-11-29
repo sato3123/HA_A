@@ -291,7 +291,7 @@ curl -fsSL https://raw.githubusercontent.com/sato3123/HA_A/main/server/setup.sh 
 ### 5-6-4. サーバーの安全のための決まり（2026年11月）
 
 - **すべての窓口に認証が必要**：アプリ・iPad は Home Assistant のアクセストークンを `Authorization` ヘッダーで送ります。転送のヘッダーの有無や、URL の `?token=` では通しません。
-- **管理者だけができること**：AiSEG2 の接続先・パスワード、Home Assistant の鍵、エコキュートなどのアドレス、カメラの登録、AiSEG2・機器の調べ物。Home Assistant の管理者のアカウントでログインしたアプリからだけ変えられます（同じ値をそのまま送るだけなら、一般のアカウントでも構いません）。ふだんの設定・機器の操作は、どのアカウントでもできます。
+- **管理者だけができること**（管理者かどうかは、Home Assistant の管理者だけが読める /api/error_log か、WebSocket の auth/current_user の is_admin で確かめる。Home Assistant OS でログのファイルが無いときも確かめられる）：AiSEG2 の接続先・パスワード、Home Assistant の鍵、エコキュートなどのアドレス、カメラの登録、AiSEG2・機器の調べ物。Home Assistant の管理者のアカウントでログインしたアプリからだけ変えられます（同じ値をそのまま送るだけなら、一般のアカウントでも構いません）。ふだんの設定・機器の操作は、どのアカウントでもできます。
 - **サーバーの中での確認**：コンテナの中（`pct enter 146`）では `homepanel-api` を使います。例：`homepanel-api solar GET /status`、`homepanel-api solar POST /aiseg-probe`、`homepanel-api camera GET /status`。中では、このサーバーだけが読めるローカルのトークンを付けて呼びます。
 - **入力の検証**：送れるデータは 256KB（カメラは 64KB）まで、JSON のオブジェクトだけ。カメラの画像は登録したカメラ・記録の残っている時刻だけ。
 - **設定ファイル**：このサービスだけが読める権限（0600）で、書きかけで電源が切れても壊れないように保存します。

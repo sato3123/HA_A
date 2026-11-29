@@ -2997,11 +2997,12 @@ def _ws_recv(sock):
 
 
 
-def _ws_connect():
-    """Home Assistant の WebSocket につないで認証まで済ませる（家の中の http だけ）。認証済みのソケットを返す"""
+def _ws_connect(token=None):
+    """Home Assistant の WebSocket につないで認証まで済ませる（家の中の http だけ）。認証済みのソケットを返す。
+    token を渡すとそのトークン（アプリの人のもの）で、なければサーバーに登録した鍵で"""
     import base64
     import urllib.parse as up
-    base, tok = ha_base_url(), conf.get("ha_token") or ""
+    base, tok = ha_base_url(), token or conf.get("ha_token") or ""
     if not base or not tok:
         raise RuntimeError("Home Assistant の鍵が登録されていません")
     u = up.urlparse(base)
@@ -3029,9 +3030,9 @@ def _ws_connect():
     return sock
 
 
-def ha_ws_request(msgs, timeout=60):
+def ha_ws_request(msgs, timeout=60, token=None):
     """Home Assistant の WebSocket に問い合わせを送り、それぞれの result を順に返す（読むだけの問い合わせ用）"""
-    sock = _ws_connect()
+    sock = _ws_connect(token)
     try:
         sock.settimeout(timeout)
         out = {}
@@ -4848,7 +4849,7 @@ def _cache_put(cache, k):
 
 def check_ha_token(tok, admin=False):
     """Home Assistant のアクセストークンが使えるか（admin=True なら、Home Assistant の管理者のものか）を確かめる。
-    使えるかは /api/ が 200 を返すか、管理者かは管理者だけが読める /api/error_log が 200 を返すかで決める"""
+    使えるかは /api/ が 200 を返すか、管理者かは管理者だけが読める /api/error_log が 200 を返すか、WebSocket の is_admin で決める"""
     import hashlib
     if not tok or len(tok) > 4096 or not ha_base_url():
         return False
@@ -4865,10 +4866,21 @@ def check_ha_token(tok, admin=False):
     t = _admin_cache.get(k)
     if t and time.time() - t < AUTH_TTL_ADMIN:
         return True
-    if _ha_get_status("/api/error_log", tok) == 200:
+    if _ha_get_status("/api/error_log", tok) == 200 or ha_token_is_admin(tok):
         _cache_put(_admin_cache, k)
         return True
     return False
+
+
+def ha_token_is_admin(tok):
+    """そのトークンの人が Home Assistant の管理者か（WebSocket の auth/current_user の is_admin）。
+    Home Assistant OS ではログのファイルを作らない設定のことがあり、/api/error_log では確かめられないため"""
+    try:
+        r = ha_ws_request([{"type": "auth/current_user"}], timeout=8, token=tok)[0] or {}
+        return r.get("is_admin") is True
+    except Exception as e:
+        print("管理者かどうかを確かめられませんでした:", e, flush=True)
+        return False
 
 
 # このサーバーの中での作業（コンソールでの確認など）用のトークン。root と このサービスだけが読める（0600）
