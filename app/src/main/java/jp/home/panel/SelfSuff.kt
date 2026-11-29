@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private val GREEN = Color(0xFF66BB6A)
@@ -321,7 +322,7 @@ fun ElRescueCard(vm: MainViewModel) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("エアコンに数分ごとに「名乗って」と頼む", style = MaterialTheme.typography.titleSmall)
+                    Text("機器に数分ごとに「名乗って」と頼む", style = MaterialTheme.typography.titleSmall)
                     HelpText(
                         "Home Assistant の全員あての呼びかけを聞き逃すエアコンが、一覧から消えて「利用不可」のままになるのを防ぎます。" +
                             "家のサーバーが IP アドレスあてに頼むだけで、運転・温度は変えません。",
@@ -352,12 +353,46 @@ fun ElRescueCard(vm: MainViewModel) {
                 }
                 if (!at.isNaN()) {
                     val t = java.time.Instant.ofEpochMilli((at * 1000).toLong()).atZone(java.time.ZoneId.systemDefault())
-                    Text("最後に頼んだ時刻：${t.hour}:${String.format("%02d", t.minute)}（${j.optDouble("every_min", 3.0).toInt()}分ごと）",
+                    Text("最後に頼んだ時刻：${t.hour}:${String.format("%02d", t.minute)}（${j.optDouble("every_min", 3.0).toInt()}分ごと・${j.optInt("repeat", 1)}回ずつ）",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 if (!j.isNull("error") && j.optString("error").isNotBlank()) {
                     Text("うまく送れなかった相手：" + j.optString("error"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
+            }
+            // 頼むタイミング（間隔・回数・相手）
+            HorizontalDivider()
+            Text("頼むタイミング", style = MaterialTheme.typography.labelLarge)
+            val every = (conf["el_rescue_min"] as? Number)?.toDouble() ?: 3.0
+            Text("間隔", style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1, 2, 3, 5, 10, 15, 30).forEach { mi ->
+                    FilterChip(selected = every.toInt() == mi, onClick = { vm.setServerConf("el_rescue_min", mi) }, label = { Text("${mi}分ごと") })
+                }
+            }
+            val rep = (conf["el_rescue_repeat"] as? Number)?.toInt() ?: 1
+            Text("1回に送る数（届かないことがあるので、2秒あけてもう一度送る）", style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1, 2, 3).forEach { n ->
+                    FilterChip(selected = rep == n, onClick = { vm.setServerConf("el_rescue_repeat", n) }, label = { Text("${n}回") })
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("エアコン以外の見つけた機器にも頼む", style = MaterialTheme.typography.bodyMedium)
+                    HelpText("エコキュート・照明・給湯器なども Home Assistant の一覧から消えるときはオンにします。", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = conf["el_rescue_all"] == true, onCheckedChange = { vm.setServerConf("el_rescue_all", it) })
+            }
+            HelpText("消えやすいときは、間隔を短く（1〜2分）・送る数を2〜3回にしてください。どれも機器の運転・温度は変えず、名乗ってもらうだけです。家の中のネットワークに流れる量はわずかです。", style = MaterialTheme.typography.bodySmall)
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            var nowMsg by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = {
+                    nowMsg = "頼んでいます…"
+                    scope.launch { nowMsg = vm.elRescueNow() }
+                }) { Text("今すぐ頼む") }
+                nowMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
             HorizontalDivider()
             Text("IP アドレスで足す（アプリで見つからないエアコンなど）", style = MaterialTheme.typography.labelLarge)

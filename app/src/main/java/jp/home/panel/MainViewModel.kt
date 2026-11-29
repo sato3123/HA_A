@@ -3247,6 +3247,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 家のサーバーがエアコンに「名乗って」と頼んでいる様子（Home Assistant へのつなぎ直し） */
     val elRescue = MutableStateFlow<JSONObject?>(null)
 
+    /** 「名乗って」を今すぐ頼む（読み取りだけ）。結果の知らせ */
+    suspend fun elRescueNow(): String = try {
+        val j = serverCall("/el-rescue/now", JSONObject())
+        val sent = j.optJSONArray("sent")
+        val n = sent?.length() ?: 0
+        elRescue.value = elRescue.value?.let { JSONObject(it.toString()).put("sent", sent ?: JSONArray()).put("at", j.opt("at")).put("error", j.opt("error")) }
+        if (n == 0) "頼む相手がいませんでした" else "${n}台に頼みました" + (j.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { "（うまく送れなかった相手：$it）" } ?: "")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        "頼めませんでした：${e.message}"
+    }
+
     /** つけっぱなしのお知らせの対象が、いま動いているか・何時間続いているか（機器 → {running, since, hours}） */
     val runAlertNow = MutableStateFlow<JSONObject?>(null)
     val nightStop = MutableStateFlow(false)

@@ -88,7 +88,7 @@ DEFAULT_CONF = {
     "el_devices": [],
     # ECHONET Lite のエアコンに数分ごとに「名乗って」と頼む（読み取りだけ。運転は変えない）。
     # 全員あての呼びかけを聞き逃すエアコンが、Home Assistant（HEMS Echonet Lite）の一覧から消えたままになるのを防ぐ
-    "el_rescue": True, "el_rescue_min": 3, "el_rescue_ips": [],
+    "el_rescue": True, "el_rescue_min": 3, "el_rescue_ips": [], "el_rescue_all": False, "el_rescue_repeat": 1,
     # Android 版が知っている ECHONET Lite のエアコンの IP（アプリが自動で送る）
     "el_known_ips": [],
     # 「機器を直接つなぐ」（ECHONET Lite）の設定を、家のすべての Android 版で同じにするための置き場所：
@@ -2360,11 +2360,12 @@ el_rescue_state = {"last": 0, "sent": [], "error": None}
 
 
 def el_rescue_targets():
-    """名乗らせる相手：アプリで登録したエアコン（0x0130）と、設定で足した IP。家の中の IP だけ"""
+    """名乗らせる相手：アプリで登録したエアコン（0x0130。el_rescue_all ならすべての機器）と、設定で足した IP。家の中の IP だけ"""
     ips = []
+    every_kind = bool(conf.get("el_rescue_all"))
     for d in conf.get("el_devices") or []:
         m = EL_ID.match(str(d.get("id") or "")) if isinstance(d, dict) else None
-        if m and m.group(6).lower().startswith("0130"):
+        if m and (every_kind or m.group(6).lower().startswith("0130")):
             ips.append(".".join(m.group(i) for i in range(2, 6)))
     ips += [str(x) for x in conf.get("el_known_ips") or []]
     ips += [str(x) for x in conf.get("el_rescue_ips") or []]
@@ -2380,12 +2381,12 @@ def el_rescue_frame(tid):
     return bytes.fromhex("1081") + int(tid & 0xFFFF).to_bytes(2, "big") + bytes.fromhex("05ff010ef0016301d500")
 
 
-def el_rescue_tick(now=None, sender=None):
-    if not conf.get("el_rescue", True):
+def el_rescue_tick(now=None, sender=None, force=False, sleep=time.sleep):
+    if not conf.get("el_rescue", True) and not force:
         return []
     now = now or time.time()
     every = max(1.0, min(30.0, float(conf.get("el_rescue_min") or 3))) * 60
-    if now - el_rescue_state["last"] < every:
+    if now - el_rescue_state["last"] < every and not force:
         return []
     el_rescue_state["last"] = now
     targets = el_rescue_targets()
@@ -2397,12 +2398,19 @@ def el_rescue_tick(now=None, sender=None):
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.settimeout(1)
             sender = lambda data, ip: sock.sendto(data, (ip, 3610))
-        for i, ip in enumerate(targets):
-            try:
-                sender(el_rescue_frame(int(now) + i), ip)
-                sent.append(ip)
-            except OSError as e:
-                el_rescue_state["error"] = f"{ip}: {e}"
+        # UDP は届かないことがあるので、決めた回数（1〜3回）、2秒あけて送る
+        rep = max(1, min(3, int(conf.get("el_rescue_repeat") or 1)))
+        el_rescue_state["error"] = None
+        for k in range(rep):
+            if k:
+                sleep(2)
+            for i, ip in enumerate(targets):
+                try:
+                    sender(el_rescue_frame(int(now) + i + k * 100), ip)
+                    if ip not in sent:
+                        sent.append(ip)
+                except OSError as e:
+                    el_rescue_state["error"] = f"{ip}: {e}"
     finally:
         try:
             sock.close()
@@ -4749,6 +4757,7 @@ def public_state():
                               "used": tank_temp_eff()[0], "used_how": tank_temp_eff()[1]},
                 "el_rescue": {"on": bool(conf.get("el_rescue", True)), "targets": el_rescue_targets(), "sent": el_rescue_state["sent"],
                               "every_min": float(conf.get("el_rescue_min") or 3),
+                              "repeat": int(conf.get("el_rescue_repeat") or 1), "all": bool(conf.get("el_rescue_all")),
                               "at": el_rescue_state["last"] or None, "error": el_rescue_state["error"]},
                 "server_setup": server_setup_info(),
                 "aiseg_daily": {"ok": aiseg_daily["ok"], "pages": aiseg_daily["pages"]},
@@ -5017,6 +5026,15 @@ class Api(BaseHTTPRequestHandler):
                     b["el_shared"] = {"at": float(v["at"]), "by": str(v.get("by") or "")[:40], "enabled": bool(v.get("enabled")),
                                       "manual_ips": [str(x) for x in v.get("manual_ips", [])][:50],
                                       "links": {str(k): str(x) for k, x in v.get("links", {}).items()}, "devices": v.get("devices", "")}
+                if "el_rescue_min" in b:
+                    v = b["el_rescue_min"]
+                    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 30:
+                        return self._ok({"error": "名乗りを頼む間隔は 1〜30分で選んでください"}, 400)
+                if "el_rescue_repeat" in b:
+                    v = b["el_rescue_repeat"]
+                    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 3:
+                        return self._ok({"error": "送る回数は 1〜3回で選んでください"}, 400)
+                    b["el_rescue_repeat"] = int(v)
                 for k_ in ("el_rescue_ips", "el_known_ips"):
                     if k_ not in b:
                         continue
@@ -5173,6 +5191,11 @@ class Api(BaseHTTPRequestHandler):
             t.join(20)
             update_months()
             return self._ok(cost_months())
+        if p == "/el-rescue/now":
+            # 「名乗って」を今すぐ頼む（読み取りだけ。運転・温度は変えない）
+            sent = el_rescue_tick(force=True)
+            log("名乗りを今すぐ頼みました：" + ("、".join(sent) if sent else "相手なし"))
+            return self._ok({"sent": sent, "error": el_rescue_state["error"], "at": el_rescue_state["last"]})
         if p == "/cost-months/manual":
             try:
                 set_manual_month(b)

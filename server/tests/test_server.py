@@ -419,7 +419,7 @@ class TestSelfSuff(SolarTestBase):
 class TestElRescue(SolarTestBase):
     def test_targets_frame_and_interval(self):
         m = self.m
-        keep = {k: m["conf"].get(k) for k in ("el_devices", "el_rescue", "el_rescue_ips", "el_rescue_min")}
+        keep = {k: m["conf"].get(k) for k in ("el_devices", "el_rescue", "el_rescue_ips", "el_rescue_min", "el_rescue_all", "el_rescue_repeat")}
         try:
             m["conf"].update(el_rescue=True, el_rescue_min=3, el_rescue_ips=["8.8.8.8", "192.168.1.30"],
                              el_devices=[{"id": "climate.el_192_168_1_12_013001"}, {"id": "light.el_192_168_1_20_029001"},
@@ -432,6 +432,16 @@ class TestElRescue(SolarTestBase):
             self.assertEqual(m["el_rescue_tick"](1000.0, lambda d, ip: got.append(ip)), ["192.168.1.12", "192.168.1.30"])
             self.assertEqual(m["el_rescue_tick"](1100.0, lambda d, ip: got.append(ip)), [])  # 3分たっていない
             self.assertEqual(len(m["el_rescue_tick"](1200.0, lambda d, ip: got.append(ip))), 2)
+            # 送る回数（2回なら2秒あけてもう一度）、今すぐ（force）、すべての機器
+            m["conf"].update(el_rescue_repeat=2)
+            got.clear(); waits = []
+            self.assertEqual(m["el_rescue_tick"](1300.0, lambda d, ip: got.append(ip), force=True, sleep=waits.append), ["192.168.1.12", "192.168.1.30"])
+            self.assertEqual((len(got), waits), (4, [2]))
+            m["conf"].update(el_rescue_repeat=1, el_rescue_all=True,
+                             el_devices=m["conf"]["el_devices"] + [{"id": "el_192_168_1_20_026b01", "name": "エコキュート"}])
+            self.assertIn("192.168.1.20", m["el_rescue_targets"]())
+            m["conf"]["el_rescue_all"] = False
+            self.assertNotIn("192.168.1.20", m["el_rescue_targets"]())
             m["conf"]["el_rescue"] = False
             self.assertEqual(m["el_rescue_tick"](5000.0, lambda d, ip: got.append(ip)), [])
         finally:
@@ -593,7 +603,7 @@ CONFIG_SAMPLES = {
     "aiseg_url": ("http://192.168.1.216",), "aiseg_user": ("aiseg2",), "aiseg_password": ("pw-test",), "night_heat_pct": (60,),
     "hot_store_tomorrow": (False,), "hot_auto": (True,), "hot_margin_l": (120,), "prep_hour": (18,), "night_start_hour": (22,),
     "heat_rate_lph": (150,), "heat_guard": (False,), "heat_guard_kw": (2.5,), "night_late": (False,), "night_end_hour": (6,), "tank_temp": (70,), "tank_temp_auto": (False,), "bath_early": (False,), "aiseg_to_ha": (False,),
-    "tank_loss_w_per_k": (1.2,), "night_late_tol_yen": (2.0,), "hot_temp_learn": (False,), "el_rescue": (False,), "el_rescue_min": (5,),
+    "tank_loss_w_per_k": (1.2,), "night_late_tol_yen": (2.0,), "hot_temp_learn": (False,), "el_rescue": (False,), "el_rescue_min": (5,), "el_rescue_all": (True,), "el_rescue_repeat": (2,),
     "el_rescue_ips": (["192.168.1.30"],), "el_known_ips": (["192.168.1.12"],), "ha_token": ("token-test",),
     "climate_enabled": (True,), "climate_rules": ([{"entity": "climate.x", "enabled": True, "min": 20, "max": 26, "source": "sensor.t"}],),
     "tariff_plan": ("custom",), "tariff_contract": (40,), "tariff_fuel": (-1.5,), "tariff_sell": (8.5,),
