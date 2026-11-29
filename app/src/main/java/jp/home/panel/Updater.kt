@@ -40,7 +40,7 @@ sealed interface UpdateState {
  * 2. 届かなければ GitHub の最新リリース（公開のときだけ）
  */
 class Updater(private val context: Context) {
-    private val http = OkHttpClient.Builder()
+    private val http = LegacyTls.apply(OkHttpClient.Builder())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(false)

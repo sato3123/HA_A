@@ -77,7 +77,7 @@ val SUPPORTED_DOMAINS = listOf(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = TokenStore(app)
     private val prefs = UiPrefs(app)
-    private val http = OkHttpClient.Builder()
+    private val http = LegacyTls.apply(OkHttpClient.Builder())
         .dns(RestrictedDns { store.remoteUrl?.let { Uri.parse(it).host } })
         .connectTimeout(8, TimeUnit.SECONDS)
         .pingInterval(30, TimeUnit.SECONDS)
@@ -3915,7 +3915,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val photoStatus = MutableStateFlow<String?>(null)
     val screensaver = MutableStateFlow(false)
     @Volatile private var lastInteraction = System.currentTimeMillis()
-    private val photoHttp = OkHttpClient.Builder()
+    private val photoHttp = LegacyTls.apply(OkHttpClient.Builder())
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 
     fun onUserInteraction() {
