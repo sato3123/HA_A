@@ -88,6 +88,8 @@ dependencies {
     implementation("io.getstream:stream-webrtc-android:1.1.3")
     // スクリーンセーバーの写真表示
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // 古い Android（Fire OS 5 など）に無い絵文字（⏱ ⚙ 🌡 など）を、アプリに入れた絵文字のフォントで出す
+    implementation("androidx.emoji2:emoji2-bundled:1.4.0")
     // 家族に配る招待の QR コード
     implementation("com.google.zxing:core:3.5.3")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.2")
