@@ -44,7 +44,8 @@ fun RoomMasonry(
         sections.forEach { sec ->
             val i = heights.indices.minByOrNull { heights[it] } ?: 0
             buckets[i].add(sec)
-            heights[i] += 2 + sec.second.size
+            // カメラは映像を出すので、行4つ分ほどの高さ
+            heights[i] += 2 + sec.second.sumOf { if (it.domain == "camera") 4 else 1 }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             buckets.forEach { b ->
@@ -66,7 +67,12 @@ private fun RoomCard(room: Room?, list: List<Entity>, climate: String, vm: MainV
             }
             list.forEachIndexed { i, e ->
                 if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                CompactEntityRow(e, vm, room?.name) { onDetail(e) }
+                if (e.domain == "camera") {
+                    // 一覧でも映像を見られるように（押すと全画面）
+                    androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { CameraTile(e, vm) }
+                } else {
+                    CompactEntityRow(e, vm, room?.name) { onDetail(e) }
+                }
             }
         }
     }
