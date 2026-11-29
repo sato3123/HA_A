@@ -78,7 +78,7 @@ fun CompactEntityRow(e: Entity, vm: MainViewModel, roomName: String?, onDetail: 
     val d = e.domain
     // 部屋のカードの中なので、名前の頭の部屋の名前は省く（「寝室 エアコン」→「エアコン」）
     val name = roomName?.takeIf { it.isNotBlank() && e.name.startsWith(it) && e.name.length > it.length }
-        ?.let { e.name.removePrefix(it).trimStart(' ', '　', '・', '_', '-') } ?: e.name
+        ?.let { e.name.removePrefix(it).trimStart(' ', '　', '・', '_', '-').removePrefix("の").trimStart().ifBlank { e.name } } ?: e.name
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onDetail).padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
