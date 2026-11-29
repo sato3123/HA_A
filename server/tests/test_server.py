@@ -416,6 +416,49 @@ class TestSelfSuff(SolarTestBase):
             m["conf"]["hot_auto"] = keep
 
 
+class TestBathButton(SolarTestBase):
+    def test_start_stop_and_unsupported(self):
+        m = self.m
+        keep = dict(m["conf"]); real_el = m["el"]; caps = dict(m["eco_caps"])
+
+        class El(FakeEl):
+            def __init__(self, err=None):
+                super().__init__(); self.err = err
+
+            def setc(self, ip, eoj, epc, edt):
+                self.sent.append((ip, eoj, epc, edt)); return self.err
+
+            def get(self, ip, eoj, epcs, timeout=3):
+                return {0xEA: b"\x41"} if 0xEA in epcs else {}
+        try:
+            m["conf"].update(eco_ip="192.168.1.20", eco_eoj="026B01")
+            m["eco_caps"]["set"] = None
+            m["el"] = el = El()
+            r, err = m["bath_control"]("start")
+            self.assertIsNone(err)
+            self.assertEqual(el.sent, [("192.168.1.20", "026B01", 0xE3, b"\x41")])
+            self.assertEqual(r["bath_state"], "filling")
+            r, err = m["bath_control"]("stop")
+            self.assertEqual(el.sent[-1][2:], (0xE3, b"\x42"))
+            # 機種が 0xE3 の設定に対応していないときは送らない
+            m["eco_caps"]["set"] = {0xB0, 0xC7}
+            n = len(el.sent)
+            r, err = m["bath_control"]("start")
+            self.assertIsNone(r); self.assertIn("対応していません", err); self.assertEqual(len(el.sent), n)
+            # 受け付けなかった
+            m["eco_caps"]["set"] = None
+            m["el"] = El("値（41）を受け付けませんでした")
+            r, err = m["bath_control"]("start")
+            self.assertIsNone(r); self.assertIn("受け付けませんでした", err)
+            # おかしな操作・未登録
+            self.assertIsNotNone(m["bath_control"]("fill")[1])
+            m["conf"]["eco_ip"] = ""
+            self.assertIn("登録されていません", m["bath_control"]("start")[1])
+        finally:
+            m["conf"].clear(); m["conf"].update(keep); m["el"] = real_el
+            m["eco_caps"].clear(); m["eco_caps"].update(caps)
+
+
 class TestElRescue(SolarTestBase):
     def test_targets_frame_and_interval(self):
         m = self.m

@@ -2642,6 +2642,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val online: Boolean = device?.online == true,
         val server: Boolean = false,
         val serverError: String? = null,
+        /** 湯はりのボタンを出せるか（風呂自動モード 0xE3 を設定できる機種） */
+        val canBath: Boolean = false,
+        /** 湯はりの様子：filling 湯はり中 / keeping 保温中 / stopped / null＝読めない */
+        val bathState: String? = null,
     )
 
     private val SHIFT_UNSUPPORTED = "このエコキュートは、夜の沸き上げを昼にずらす設定（エネルギーシフト）を外から変えられない機種です。" +
@@ -2834,6 +2838,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (d.canSet(0xC0)) echonet.setWaterHeater(d.key, listOf(Prop(0xC0, bytesOf(0x41))))
         if (ecoSet(d, listOf(Prop(0xB0, bytesOf(0x42))), "手動で沸き増しを始めました")) { shByUs = false; toastRequest.tryEmit("♨ 沸き増しを始めました") }
         else toastRequest.tryEmit("エコキュートが沸き増しを受け付けませんでした")
+        updateSolarView()
+    }
+
+    /** ボタンで湯はりを始める・止める（風呂自動モード 0xE3）。画面で確かめてから呼ぶ */
+    fun bathControl(start: Boolean) = viewModelScope.launch {
+        val word = if (start) "🛁 お湯はりを始めました" else "お湯はりを止めました"
+        if (isServerMode) {
+            try {
+                val j = serverCall("/bath", JSONObject().put("action", if (start) "start" else "stop"))
+                applyServerState(j)
+                toastRequest.tryEmit(word)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toastRequest.tryEmit(e.message ?: "お湯はりができませんでした")
+            }
+            return@launch
+        }
+        val d = ecoDevice() ?: run { toastRequest.tryEmit("エコキュートが見つかりません"); return@launch }
+        if (ecoSet(d, listOf(Prop(0xE3, bytesOf(if (start) 0x41 else 0x42))), if (start) "ボタンでお湯はりを始めました" else "ボタンでお湯はりを止めました")) toastRequest.tryEmit(word)
+        else toastRequest.tryEmit("エコキュートがお湯はりを受け付けませんでした（リモコンで外からの操作が許可されていない機種もあります）")
         updateSolarView()
     }
 
@@ -3385,6 +3410,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             deviceName = "エコキュート（サーバーで管理）",
             online = eco.optBoolean("online", false),
             server = true,
+            canBath = eco.optBoolean("can_bath", false),
+            bathState = eco.optString("bath_state").takeIf { it.isNotBlank() && it != "null" },
         )
         serverAisegUrl.value = conf.optString("aiseg_url")
         // 変えた直後の設定は、変える前に読み始めていた古い状態で上書きしない（画面では勝手に戻ったように見えるため）
@@ -3540,6 +3567,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             surplusW = surplusHistory.lastOrNull()?.takeIf { System.currentTimeMillis() - it.first < 120_000 }?.second,
             sensorName = surplusFrom ?: surplusSensorId()?.let { allStates.value[it]?.name ?: it },
             canManual = d?.canSet(0xB0) == true, canShift = d?.canSet(0xC7) == true,
+            canBath = d?.canSet(0xE3) == true,
+            bathState = d?.props?.get(0xEA)?.u8()?.let { when (it) { 0x41 -> "filling"; 0x43 -> "keeping"; 0x42 -> "stopped"; else -> null } },
             status = shStatus,
             plan = loadPlan(),
             history = surplusHistory.toList(),

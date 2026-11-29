@@ -568,12 +568,16 @@ def eco_read():
     s = eco_caps["set"]
     eco["can_manual"] = s is None or 0xB0 in s
     eco["can_shift"] = s is None or 0xC7 in s
+    eco["can_bath"] = s is None or 0xE3 in s
     # 湯はり（風呂の湯船にお湯をためる）の状態（風呂動作状態監視 0xEA）：読めない機種もあるので別に読む
     if v and eco.get("remain") is not None:
         try:
             bath_track(eco, datetime.now(), read_bath_status(ip, eoj))
         except Exception as e:
             print("湯はりの見張りでエラー:", e, flush=True)
+    # 湯はりの様子（ボタンの表示に使う）：filling 湯はり中 / keeping 保温中 / stopped 停止 / なし＝読めない
+    if bath_caps.get("raw") is not None and time.time() - bath_caps.get("raw_at", 0) < 600:
+        eco["bath_state"] = BATH_STATES.get(bath_caps["raw"])
     with lock:
         state["eco"] = eco
     return eco
@@ -598,8 +602,43 @@ def read_bath_status(ip, eoj):
         if bath_caps["fail"] >= 3:
             bath_caps.update(ok=False, retry_at=time.time() + 6 * 3600)
         return None
-    bath_caps.update(ok=True, fail=0)
+    bath_caps.update(ok=True, fail=0, raw=b[0], raw_at=time.time())
     return b[0] == 0x41  # 0x41 湯はり中・0x42 停止・0x43 保温中
+
+
+BATH_STATES = {0x41: "filling", 0x42: "stopped", 0x43: "keeping"}
+
+
+def bath_control(action):
+    """ボタンで湯はりを始める・止める（風呂自動モード設定 0xE3：0x41 入・0x42 切）。
+    返り値：(結果の dict, エラーの文 or None)。機器への送信は、画面で確かめてから押されたときだけ"""
+    ip, eoj = conf.get("eco_ip"), conf.get("eco_eoj") or "026B01"
+    if not ip:
+        return None, "エコキュートが登録されていません（お湯と太陽光の設定で登録してください）"
+    if action not in ("start", "stop"):
+        return None, "操作は start か stop です"
+    s = eco_caps.get("set")
+    if s is not None and 0xE3 not in s:
+        return None, "この機種は、外から湯はりを始める・止める操作に対応していません（浴室・台所のリモコンの「お湯はり」をお使いください）"
+    err = el.setc(ip, eoj, 0xE3, b"\x41" if action == "start" else b"\x42")
+    word = "湯はりを始めました" if action == "start" else "湯はりを止めました"
+    if err:
+        log(f"ボタンの湯はり：できませんでした（{err}）")
+        hint = "（リモコンで「お湯はり」の外からの操作が許可されていない・浴槽の栓や循環口の確認が必要な機種もあります）" if action == "start" else ""
+        return None, f"エコキュートが受け付けませんでした：{err}{hint}"
+    log(f"ボタンの湯はり：{word}")
+    st = None
+    try:
+        r = el.get(ip, eoj, [0xEA], timeout=4)
+        b = r.get(0xEA) if r else None
+        if b:
+            st = BATH_STATES.get(b[0])
+            bath_caps.update(raw=b[0], raw_at=time.time())
+    except Exception:
+        pass
+    with lock:
+        state["bath_ctl"] = {"at": time.time(), "action": action}
+    return {"ok": True, "action": action, "bath_state": st}, None
 
 
 def bath_track(eco, now, filling):
@@ -5207,6 +5246,12 @@ class Api(BaseHTTPRequestHandler):
             log("手動で設定をやり直します")
             run_plan(manual=True)
             return self._ok(public_state())
+        if p == "/bath":
+            res, err = bath_control(b.get("action"))
+            if err:
+                return self._ok({"error": err}, 400)
+            eco_read()
+            return self._ok(dict(public_state(), bath=res))
         if p == "/heat":
             a = b.get("action")
             if a == "start":

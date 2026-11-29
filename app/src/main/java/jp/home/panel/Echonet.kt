@@ -456,7 +456,8 @@ class EchonetClient(private val context: Context, private val log: (String) -> U
     suspend fun setWaterHeaterEach(key: String, props: List<Prop>): Map<Int, String?> = withContext(Dispatchers.IO) {
         val d = devices.value[key] ?: return@withContext props.associate { it.epc to "エコキュートが見つかりません" }
         if (d.cls.kind != ElKind.WATER_HEATER) return@withContext props.associate { it.epc to "エコキュートではありません" }
-        val safe = setOf(0xB0, 0xC0, 0xC7, 0xC9, 0xCA, 0xB6)
+        // 0xE3：風呂自動モード（湯はり）。ボタンで確かめてから押したときだけ
+        val safe = setOf(0xB0, 0xC0, 0xC7, 0xC9, 0xCA, 0xB6, 0xE3)
         val out = LinkedHashMap<Int, String?>()
         for (p in props.filter { it.epc in safe }) {
             if (d.setMap.isNotEmpty() && p.epc !in d.setMap) { out[p.epc] = "この機種は設定に対応していません"; continue }

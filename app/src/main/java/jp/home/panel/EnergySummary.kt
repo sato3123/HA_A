@@ -155,7 +155,54 @@ private fun EnergySummaryBody(vm: MainViewModel, onOpen: () -> Unit, dense: Bool
                     PrepCancelButton(vm)
                 }
             } else sh?.takeIf { it.canManual }?.let { h -> BoostRow(vm, h) }
+            // お風呂：ボタンでお湯はり（湯はり中なら「止める」）
+            sh?.takeIf { it.canBath }?.let { h -> BathRow(vm, h) }
         }
+    }
+}
+
+/** 「🛁 お湯はり」のボタン。栓のし忘れであふれ・空だきにならないように、確かめてから始める */
+@Composable
+private fun BathRow(vm: MainViewModel, h: MainViewModel.SolarHeatView) {
+    var ask by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var askStop by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (h.bathState) {
+            "filling" -> {
+                Text("🛁 お湯はり中", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                androidx.compose.material3.OutlinedButton(onClick = { askStop = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("止める") }
+            }
+            "keeping" -> {
+                Text("🛁 お風呂がわきました（保温中）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                androidx.compose.material3.OutlinedButton(onClick = { askStop = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("保温をやめる") }
+            }
+            else -> {
+                Spacer(Modifier.weight(1f))
+                androidx.compose.material3.Button(onClick = { ask = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("🛁 お湯はり") }
+            }
+        }
+    }
+    if (ask) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ask = false },
+            title = { Text("お湯はりを始めますか？") },
+            text = {
+                Text("お風呂の栓をしましたか？ 湯船は空（または残り湯をそのまま使う）ですか？\n" +
+                    "エコキュートが、リモコンで決めた湯量・温度でお湯をためて、終わると保温します。" +
+                    (h.remainL?.let { "（いまのタンクのお湯 ${it}L）" } ?: ""))
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { ask = false; vm.bathControl(true) }) { Text("栓をした・始める") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { ask = false }) { Text("やめる") } },
+        )
+    }
+    if (askStop) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askStop = false },
+            title = { Text(if (h.bathState == "keeping") "保温をやめますか？" else "お湯はりを止めますか？") },
+            text = { Text("エコキュートの風呂の自動（お湯はり・保温）を切ります。") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { askStop = false; vm.bathControl(false) }) { Text("止める") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { askStop = false }) { Text("やめる") } },
+        )
     }
 }
 
