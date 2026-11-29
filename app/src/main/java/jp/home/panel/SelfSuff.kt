@@ -116,12 +116,12 @@ fun SelfSuffSettings(vm: MainViewModel) {
             style = MaterialTheme.typography.bodySmall,
         )
         if (server.isBlank()) {
-            Text("家のサーバーが登録されていません。「お湯（エコキュート）と太陽光」の設定で、サーバーを登録してください。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("家のサーバーが登録されていません。「電気・お湯 → お湯と太陽光」の設定で、サーバーを登録してください。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             return@Column
         }
         val needToken = conf["ha_token_set"] != true
         if (needToken) {
-            Text("エアコン・機器を動かす機能には、サーバーに Home Assistant の鍵の登録が必要です（「エアコンの自動温度調整」の設定から登録できます）。",
+            Text("エアコン・機器を動かす機能には、サーバーに Home Assistant の鍵の登録が必要です（「エアコン → 自動温度調整」の設定から登録できます）。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
 
@@ -207,7 +207,7 @@ fun SelfSuffSettings(vm: MainViewModel) {
             "「夜の沸き上げの減らし方」が「夜は止める」のときに働きます。足りなければ夕方の準備で沸かします。",
             conf.bool("ss_partial"), { vm.setServerConf("ss_partial", it) }) {
             if (conf["night_method"] != "stop") {
-                Text("いまは「夜は止める」になっていないため、働きません（「お湯（エコキュート）と太陽光」の設定で選べます）。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text("いまは「夜は止める」になっていないため、働きません（「電気・お湯 → お湯と太陽光」の設定で選べます）。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -316,7 +316,7 @@ fun ElRescueCard(vm: MainViewModel) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (server.isBlank()) {
-                Text("家のサーバーが登録されていません（「お湯（エコキュート）と太陽光」で登録できます）", style = MaterialTheme.typography.bodySmall)
+                Text("家のサーバーが登録されていません（「電気・お湯 → お湯と太陽光」で登録できます）", style = MaterialTheme.typography.bodySmall)
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -402,11 +402,11 @@ fun RunAlertSettings(vm: MainViewModel) {
             style = MaterialTheme.typography.bodySmall,
         )
         if (server.isBlank()) {
-            Text("家のサーバーが登録されていません（「お湯（エコキュート）と太陽光」で登録できます）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("家のサーバーが登録されていません（「電気・お湯 → お湯と太陽光」で登録できます）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             return@Column
         }
         if (conf["ha_token_set"] != true) {
-            Text("サーバーに Home Assistant の鍵の登録が必要です（「エアコンの自動温度調整」の設定から登録できます）。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("サーバーに Home Assistant の鍵の登録が必要です（「エアコン → 自動温度調整」の設定から登録できます）。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         val targets = conf.strList("demand_notify")
         Text(

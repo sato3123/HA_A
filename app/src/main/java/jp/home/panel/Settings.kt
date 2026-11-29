@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.input.KeyboardType
@@ -77,8 +78,9 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
     var confirmLogout by remember { mutableStateOf(false) }
     // いま開いている設定のページ（null = メニュー）
     var page by rememberSaveable { mutableStateOf(initialPage) }
-    // 詳しい設定（ふだんは使わない項目）を出すか
-    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    // メニューの検索
+    var menuQuery by rememberSaveable { mutableStateOf("") }
+    val wideMenu = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
     val simple by vm.simpleMode.collectAsState()
     androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
 
@@ -115,18 +117,29 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
         }
         // ---- メニュー（項目ごとに分ける） ----
         if (page == null) {
-            item { SectionTitle("よく使う設定") }
-            items(SETTINGS_MENU.filter { !it.adv }, key = { "m_" + it.key }) { m ->
-                MenuRow(m) { page = m.key }
-            }
             item {
-                TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                    Text(if (showAdvanced) "▲ 詳しい設定を閉じる" else "▼ 詳しい設定（機器を直接つなぐ・カメラ・外出先・記録など）")
-                }
+                OutlinedTextField(
+                    menuQuery, { menuQuery = it }, singleLine = true,
+                    placeholder = { Text("🔍 設定をさがす（例：沸き上げ、IP、通知）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
-            if (showAdvanced) {
-                items(SETTINGS_MENU.filter { it.adv }, key = { "m_" + it.key }) { m ->
-                    MenuRow(m) { page = m.key }
+            val mq = menuQuery.trim()
+            val list = if (mq.isEmpty()) SETTINGS_MENU else SETTINGS_MENU.filter { m ->
+                mq.split(' ', '　').filter { it.isNotBlank() }.all { w -> listOf(m.title, m.sub, m.cat, m.words).any { it.contains(w, ignoreCase = true) } }
+            }
+            if (list.isEmpty()) item { Text("見つかりませんでした", style = MaterialTheme.typography.bodyMedium) }
+            // 広い画面は2列に
+            val perRow = if (wideMenu) 2 else 1
+            list.groupBy { if (mq.isEmpty()) it.cat else "" }.forEach { (cat, ms) ->
+                if (cat.isNotEmpty()) item(key = "c_$cat") {
+                    Text(cat, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
+                }
+                items(ms.chunked(perRow), key = { "m_" + it.first().key }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { m -> Box(Modifier.weight(1f)) { MenuRow(m) { page = m.key } } }
+                        repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }
@@ -258,7 +271,6 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
 
         if (page == "thermo") {
             // ---- 温度計 ----
-            item { SectionTitle("温度・湿度（SwitchBot などの温度計）") }
             item { ThermoSettings(vm) }
         }
 
@@ -297,33 +309,27 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
 
         if (page == "screensaver") {
             // ---- スクリーンセーバー ----
-            item { SectionTitle("スクリーンセーバー") }
             item { ScreensaverSettings(vm) }
         }
 
         if (page == "calendar") {
             // ---- カレンダー（TimeTree） ----
-            item { SectionTitle("カレンダー（TimeTree）") }
             item { CalendarSettings(vm) }
         }
 
         if (page == "climate") {
-            item { SectionTitle("エアコンの自動温度調整") }
             item { ClimateAutoSettings(vm) }
         }
 
         if (page == "runalert") {
-            item { SectionTitle("つけっぱなしのお知らせ") }
             item { RunAlertSettings(vm) }
         }
 
         if (page == "selfsuff") {
-            item { SectionTitle("電気の自給率を上げる（オプション）") }
             item { SelfSuffSettings(vm) }
         }
 
         if (page == "solar") {
-            item { SectionTitle("お湯（エコキュート）と太陽光") }
             item { SolarHeatSettings(vm) }
         }
 
@@ -335,12 +341,10 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
         }
 
         if (page == "notify") {
-            item { SectionTitle("スマートフォンへのお知らせ") }
             item { NotifySettings(vm) }
         }
 
         if (page == "precond") {
-            item { SectionTitle("目標の時刻に快適に（エアコン）") }
             item { PrecondSettings(vm) }
         }
 
@@ -409,7 +413,6 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
         }
 
         if (page == "oplog") {
-            item { SectionTitle("操作の記録") }
             item { OperationLogScreen(vm) }
         }
 
@@ -672,28 +675,29 @@ private fun HomeLocationSettings(vm: MainViewModel) {
     }
 }
 
-data class MenuItem(val key: String, val icon: String, val title: String, val sub: String, val adv: Boolean = false)
+data class MenuItem(val key: String, val icon: String, val title: String, val sub: String, val cat: String, val words: String = "")
 
+/** 設定のメニュー。分類ごとにまとめ、説明は短く（くわしい言葉は検索用の words に） */
 val SETTINGS_MENU = listOf(
-    MenuItem("display", "🎨", "ホーム画面の表示", "かんたん表示、家族ごとの表示・並び順、配色、天気"),
-    MenuItem("rooms", "🚪", "部屋と機器", "部屋の並び順・追加、表示する機器"),
-    MenuItem("thermo", "🌡", "温度計", "表示する温度計、名前"),
-    MenuItem("voice", "🎤", "音声と自宅の位置", "呼びかけ、アシスタント、マイクのテスト、自宅の位置"),
-    MenuItem("selfsuff", "🌱", "電気の自給率を上げる", "余った電気のお知らせ・エアコン・充電など（使うものを選ぶ）"),
-    MenuItem("notify", "🔔", "スマートフォンへのお知らせ", "知らせる先のスマートフォン、30分ごとの電気の上限"),
-    MenuItem("runalert", "⏰", "つけっぱなしのお知らせ", "エアコンなどが決めた時間より長く動いていたら、スマートフォンに知らせる"),
-    MenuItem("precond", "🎯", "目標の時刻に快適に（エアコン）", "時刻と温度を決めると、電気代がいちばん安くなるように、つける時刻と温度を決める"),
-    MenuItem("solar","☀","お湯（エコキュート）と太陽光","余った電気でお湯を沸かす、家のサーバーの登録"),
-    MenuItem("tariff","💴","電気料金","電力会社とプラン、単価、月ごとの電気代と売電額"),
-    MenuItem("climate","❄","エアコンの自動温度調整","温度の範囲を決めて、自動で冷房・暖房"),
-    MenuItem("calendar", "📅", "カレンダー（TimeTree）", "予定を表示するカレンダー"),
-    MenuItem("system", "⚙", "アプリの更新・設定の保存", "更新の確認、設定の書き出し・読み込み"),
-    MenuItem("screensaver", "🖼", "スクリーンセーバー", "Google フォトのアルバム、表示までの時間", adv = true),
-    MenuItem("cameras","📷","カメラ","カメラを探して登録、2日分の記録と動きの分析", adv = true),
-    MenuItem("echonet", "📡", "機器を直接つなぐ", "Home Assistant を通さずに、家の中からエアコン・エコキュートなどを操作（ECHONET Lite）", adv = true),
-    MenuItem("connection", "🌐", "接続（サーバー・外出先）", "ホームパネルのサーバーの IP アドレス、Home Assistant Cloud のリモートURL"),
-    MenuItem("account", "👤", "アカウント", "使っているアカウントの一覧、管理者ログイン、ログアウト", adv = true),
-    MenuItem("oplog", "📜", "操作の記録", "だれが・いつ・何を操作したか", adv = true),
+    MenuItem("display", "🎨", "ホーム画面", "並べ方・かんたん表示・配色", "表示", "家族 ユーザー 天気 1画面 タブレット"),
+    MenuItem("rooms", "🚪", "部屋と機器", "部屋の順番・表示する機器", "表示", "エリア 追加"),
+    MenuItem("thermo", "🌡", "温度計", "表示する温度計", "表示", "SwitchBot 湿度"),
+    MenuItem("screensaver", "🖼", "スクリーンセーバー", "写真・表示までの時間", "表示", "Google フォト アルバム"),
+    MenuItem("solar", "☀", "お湯と太陽光", "エコキュートの沸き上げ", "電気・お湯", "おひさま 夜 夕方 余剰 サーバー 沸き上げ温度"),
+    MenuItem("tariff", "💴", "電気料金", "プラン・月ごとの電気代", "電気・お湯", "単価 売電 燃料費調整"),
+    MenuItem("selfsuff", "🌱", "自給率を上げる", "余った電気を使う", "電気・お湯", "充電 お得 蓄電池"),
+    MenuItem("climate", "❄", "自動温度調整", "温度の範囲で冷房・暖房", "エアコン", "自動"),
+    MenuItem("precond", "🎯", "目標の時刻に快適に", "安くつける時刻と温度", "エアコン", "予約 最安"),
+    MenuItem("runalert", "⏰", "つけっぱなし", "長く動いていたら知らせる", "エアコン", "お知らせ 通知"),
+    MenuItem("notify", "🔔", "スマートフォンへのお知らせ", "知らせる先・30分の電気の上限", "お知らせ・声", "通知 デマンド"),
+    MenuItem("voice", "🎤", "音声と自宅の位置", "呼びかけ・アシスタント", "お知らせ・声", "マイク ウェイクワード AI"),
+    MenuItem("calendar", "📅", "カレンダー", "TimeTree の予定", "お知らせ・声", "TimeTree"),
+    MenuItem("connection", "🌐", "接続", "サーバーの IP・外出先", "つなぐ", "Proxmox コンテナ アドレス Home Assistant Cloud リモート"),
+    MenuItem("echonet", "📡", "機器を直接つなぐ", "ECHONET Lite", "つなぐ", "エアコン エコキュート IP 共有"),
+    MenuItem("cameras", "📷", "カメラ", "登録・記録と分析", "つなぐ", "録画 動き"),
+    MenuItem("account", "👤", "アカウント", "管理者ログイン・ログアウト", "その他", "トークン ユーザー"),
+    MenuItem("oplog", "📜", "操作の記録", "だれが・いつ・何を", "その他", "ログ 履歴"),
+    MenuItem("system", "⚙", "アプリの更新・設定の保存", "更新・書き出し・読み込み", "その他", "バージョン バックアップ"),
 )
 
 @Composable
@@ -703,13 +707,13 @@ private fun MenuRow(m: MenuItem, onClick: () -> Unit) {
         colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(m.icon, fontSize = 24.sp, modifier = Modifier.padding(end = 14.dp))
+        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(m.icon, fontSize = 22.sp, modifier = Modifier.padding(end = 12.dp))
             Column(Modifier.weight(1f)) {
-                Text(m.title, style = MaterialTheme.typography.titleMedium)
-                Text(m.sub, style = MaterialTheme.typography.bodySmall)
+                Text(m.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(m.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-            Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
+            Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

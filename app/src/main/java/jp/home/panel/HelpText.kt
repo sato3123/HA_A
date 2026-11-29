@@ -20,7 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * 長い説明文：はじめは2行だけ見せ、「続きを読む」で全部を表示する（表示だけ。文章は変えない）。
+ * 長い説明文：はじめは1行だけ見せ、「ⓘ くわしく」で全部を表示する（表示だけ。文章は変えない）。
  * 2行に収まる短い文は、そのまま表示する。
  */
 @Composable
@@ -32,24 +32,26 @@ fun HelpText(
 ) {
     var open by rememberSaveable(text) { mutableStateOf(false) }
     var over by remember(text) { mutableStateOf(false) }
-    Column(modifier) {
+    // はじめは1行だけ。右の ⓘ で全部を表示する（場所をとらないように）
+    androidx.compose.foundation.layout.Row(modifier, verticalAlignment = androidx.compose.ui.Alignment.Top) {
         Text(
             text,
             style = style,
-            color = color,
-            maxLines = if (open) Int.MAX_VALUE else 2,
+            color = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurfaceVariant else color,
+            maxLines = if (open) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) over = it.hasVisualOverflow },
+            modifier = Modifier.weight(1f).padding(top = 2.dp),
         )
         if (over || open) {
             Text(
-                if (open) "たたむ ▴" else "続きを読む ▾",
-                style = MaterialTheme.typography.labelLarge,
+                if (open) "たたむ" else "ⓘ くわしく",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 32.dp)
                     .clickable(role = Role.Button) { open = !open }
-                    .padding(vertical = 8.dp),
+                    .padding(start = 8.dp, end = 2.dp, top = 2.dp),
             )
         }
     }

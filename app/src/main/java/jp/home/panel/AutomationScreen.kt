@@ -397,7 +397,7 @@ private fun RuleEditor(vm: MainViewModel, initial: Rule, isNew: Boolean, onDone:
             }) { Text("＋ 消費電力の条件") }
             OutlinedButton(onClick = { pick = PickFor.CONDITION }) { Text("＋ 機器の状態の条件") }
         }
-        if (noPower) Text("消費電力を測れる回路・コンセントが見つかりません。⚙ 設定 →「お湯（エコキュート）と太陽光」の AiSEG2 で「回路の電力を Home Assistant に送る」をオンにするか、SwitchBot プラグミニなど消費電力のセンサー（W）がある機器を Home Assistant に取り込むと選べます。",
+        if (noPower) Text("消費電力を測れる回路・コンセントが見つかりません。⚙ 設定 →「電気・お湯 → お湯と太陽光」の AiSEG2 で「回路の電力を Home Assistant に送る」をオンにするか、SwitchBot プラグミニなど消費電力のセンサー（W）がある機器を Home Assistant に取り込むと選べます。",
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
         // ---- 実行すること ----

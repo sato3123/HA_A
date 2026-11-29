@@ -59,11 +59,11 @@ fun NotifySettings(vm: MainViewModel) {
             style = MaterialTheme.typography.bodySmall,
         )
         if (server.isBlank()) {
-            Text("家のサーバーが登録されていません（「お湯（エコキュート）と太陽光」で登録できます）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("家のサーバーが登録されていません（「電気・お湯 → お湯と太陽光」で登録できます）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             return@Column
         }
         if (conf["ha_token_set"] != true) {
-            Text("サーバーに Home Assistant の鍵の登録が必要です（「エアコンの自動温度調整」の設定から登録できます）。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("サーバーに Home Assistant の鍵の登録が必要です（「エアコン → 自動温度調整」の設定から登録できます）。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -111,11 +111,11 @@ fun PrecondSettings(vm: MainViewModel) {
             style = MaterialTheme.typography.bodySmall,
         )
         if (server.isBlank()) {
-            Text("家のサーバーが登録されていません（「お湯（エコキュート）と太陽光」で登録できます）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("家のサーバーが登録されていません（「電気・お湯 → お湯と太陽光」で登録できます）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             return@Column
         }
         if (conf["ha_token_set"] != true) {
-            Text("サーバーに Home Assistant の鍵の登録が必要です（「エアコンの自動温度調整」の設定から登録できます）。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("サーバーに Home Assistant の鍵の登録が必要です（「エアコン → 自動温度調整」の設定から登録できます）。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         if (conf["tariff_plan"] == null || conf["tariff_plan"] == "") {
             HelpText("⚙ 設定 →「電気料金」で料金プランを選ぶと、時間帯ごとの単価で計算します（選んでいないときは、どの時間も同じ単価として計算します）。", style = MaterialTheme.typography.bodySmall)
