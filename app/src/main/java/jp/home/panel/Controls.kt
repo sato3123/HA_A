@@ -670,9 +670,9 @@ fun LockControls(e: Entity, vm: MainViewModel, compact: Boolean = false) {
 fun VacuumControls(e: Entity, vm: MainViewModel, compact: Boolean = false) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         if (e.state == "cleaning") {
-            androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "pause") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("⏸ 止める") }
+            androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "pause") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("⏸️ 止める") }
         } else {
-            androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "start") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("▶ 掃除") }
+            androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "start") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("▶️ 掃除") }
         }
         androidx.compose.material3.OutlinedButton(
             onClick = { vm.call(e, "return_to_base") }, enabled = e.state != "docked",
@@ -758,9 +758,9 @@ fun MediaControls(e: Entity, vm: MainViewModel, compact: Boolean) {
     val prev = mediaHas(e, 16); val next = mediaHas(e, 32); val play = mediaHas(e, 1) || mediaHas(e, 16384)
     if (prev || next || play) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            if (prev) androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "media_previous_track") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("⏮ 前") }
-            if (play) androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "media_play_pause") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (e.state == "playing") "⏸ 一時停止" else "▶ 再生") }
-            if (next) androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "media_next_track") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("次 ⏭") }
+            if (prev) androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "media_previous_track") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("⏮️ 前") }
+            if (play) androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "media_play_pause") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (e.state == "playing") "⏸️ 一時停止" else "▶️ 再生") }
+            if (next) androidx.compose.material3.OutlinedButton(onClick = { vm.call(e, "media_next_track") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("次 ⏭️") }
         }
     }
     // 入力の切り替え（HDMI・地デジ・アプリなど）

@@ -76,16 +76,16 @@ private fun EnergySummaryBody(vm: MainViewModel, onOpen: () -> Unit, dense: Bool
     val f1 = { w: Double -> String.format("%.1f", kotlin.math.abs(w) / 1000) }
     val v = live
     if (v != null && (v.genW != null || v.useW != null || v.surplusW != null)) {
-        v.genW?.let { kpis += { Kpi("☀ 発電", f1(it), "kW", GEN) } }
+        v.genW?.let { kpis += { Kpi("☀️ 発電", f1(it), "kW", GEN) } }
         v.useW?.let { kpis += { Kpi("🏠 消費", f1(it), "kW", USE) } }
         v.surplusW?.let { kpis += { if (it >= 0) Kpi("⚡ 売電", f1(it), "kW", SELL) else Kpi("⚡ 買電", f1(it), "kW", BUY) } }
     } else if (el.buyW != null || el.solarW != null || el.batteryPct != null) {
-        el.solarW?.let { kpis += { Kpi("☀ 発電", f1(it.toDouble()), "kW", GEN) } }
+        el.solarW?.let { kpis += { Kpi("☀️ 発電", f1(it.toDouble()), "kW", GEN) } }
         el.buyW?.let { kpis += { if (it >= 0) Kpi("⚡ 買電", f1(it.toDouble()), "kW", BUY) else Kpi("⚡ 売電", f1(it.toDouble()), "kW", SELL) } }
         el.batteryPct?.let { kpis += { Kpi("🔋 蓄電池", "$it", "%", null) } }
     } else report?.let { r ->
         kpis += { Kpi("🏠 今日の使用", String.format("%.1f", r.today.used), "kWh", null) }
-        if (r.hasSolar) kpis += { Kpi("☀ 今日の発電", String.format("%.1f", r.today.solar), "kWh", GEN) }
+        if (r.hasSolar) kpis += { Kpi("☀️ 今日の発電", String.format("%.1f", r.today.solar), "kWh", GEN) }
         kpis += { Kpi("⚡ 今日の買電", String.format("%.1f", r.today.gridIn), "kWh", null) }
     }
     val remain = v?.remainL ?: sh?.remainL
@@ -106,16 +106,16 @@ private fun EnergySummaryBody(vm: MainViewModel, onOpen: () -> Unit, dense: Bool
             val p = d.optDouble("projected_kw", Double.NaN); val w = d.optDouble("warn_kw", Double.NaN)
             if (!p.isNaN() && !w.isNaN() && p > w) { warn = true; return@run "30分の電力がこのままだと ${String.format("%.1f", p)}kW（注意 ${String.format("%.1f", w)}kW）" }
         }
-        if (recent(v?.demandAlert)) { warn = true; return@run "⚠ " + v!!.demandAlert!!.optString("message") }
+        if (recent(v?.demandAlert)) { warn = true; return@run "⚠️ " + v!!.demandAlert!!.optString("message") }
         sh?.plan?.let { if (!it.ok) { warn = true; return@run "お湯の毎日の設定がうまくいきませんでした" } }
         v?.autoNow?.firstOrNull()?.let { (i, t) -> return@run "$i 自動：$t" + if (v.autoNow.size > 1) "（ほか${v.autoNow.size - 1}件）" else "" }
-        if (v?.guard?.optBoolean("active") == true) return@run "⏸ 買電が多いので、お湯の沸き上げを一時停止しています"
+        if (v?.guard?.optBoolean("active") == true) return@run "⏸️ 買電が多いので、お湯の沸き上げを一時停止しています"
         if (awayUntil > now) return@run "🧳 留守（沸き上げを止めています）"
         v?.selfsuff?.takeIf { it.optBoolean("show") && !it.isNull("rate") }?.let { s ->
             val t = s.optInt("target", 0)
             return@run "🌱 今日の自給率 ${s.optDouble("rate").toInt()}%" + if (t > 0) "（目標 $t%）" else ""
         }
-        if ((v?.heating ?: sh?.heating) == true) "♨ 沸き上げ中" else null
+        if ((v?.heating ?: sh?.heating) == true) "♨️ 沸き上げ中" else null
     }
 
     Card(
@@ -151,7 +151,7 @@ private fun EnergySummaryBody(vm: MainViewModel, onOpen: () -> Unit, dense: Bool
             val prep = hp?.optJSONObject("prep")
             if (prep?.optBoolean("heating") == true) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("♨ 夕方の準備で沸かしています", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text("♨️ 夕方の準備で沸かしています", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     PrepCancelButton(vm)
                 }
             } else sh?.takeIf { it.canManual }?.let { h -> BoostRow(vm, h) }
@@ -206,20 +206,20 @@ private fun BathRow(vm: MainViewModel, h: MainViewModel.SolarHeatView) {
     }
 }
 
-/** 「♨ 今すぐ沸き増し」のボタン。押し間違いで沸かさないように、確かめてから始める */
+/** 「♨️ 今すぐ沸き増し」のボタン。押し間違いで沸かさないように、確かめてから始める */
 @Composable
 private fun BoostRow(vm: MainViewModel, h: MainViewModel.SolarHeatView) {
     var ask by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         when {
             h.manual == true -> {
-                Text("♨ 沸き増し中", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Text("♨️ 沸き増し中", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 androidx.compose.material3.OutlinedButton(onClick = { vm.ecoBackToAuto() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("止めて自動に戻す") }
             }
-            h.heating == true -> Text("♨ 沸き上げ中", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+            h.heating == true -> Text("♨️ 沸き上げ中", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
             else -> {
                 Spacer(Modifier.weight(1f))
-                androidx.compose.material3.Button(onClick = { ask = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("♨ 今すぐ沸き増し") }
+                androidx.compose.material3.Button(onClick = { ask = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("♨️ 今すぐ沸き増し") }
             }
         }
     }

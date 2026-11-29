@@ -133,22 +133,22 @@ fun SelfSuffSettings(vm: MainViewModel) {
         }
 
         // 2. いま使うとお得の知らせ
-        OptionCard("☀ 電気が余っているときに「いま使うとお得」と知らせる", "昼に売電が続いたら、洗濯機・食器洗い機・乾燥機などを回すよう、スマートフォンに知らせます（2時間に1回まで）。",
+        OptionCard("☀️ 電気が余っているときに「いま使うとお得」と知らせる", "昼に売電が続いたら、洗濯機・食器洗い機・乾燥機などを回すよう、スマートフォンに知らせます（2時間に1回まで）。",
             conf.bool("ss_notify"), { vm.setServerConf("ss_notify", it) }) {
             ChoiceRow("売電がこれ以上のとき", listOf(1.0, 1.5, 2.0, 3.0), conf.num("ss_notify_kw", 1.5), ::kwText) { vm.setServerConf("ss_notify_kw", it) }
             ChoiceRow("続いた時間", listOf(5.0, 10.0, 20.0), conf.num("ss_notify_min", 10.0), { "${it.toInt()}分" }) { vm.setServerConf("ss_notify_min", it.toInt()) }
             HoursRow(conf, "ss_notify", 9, 15, vm)
             val targets = conf.strList("demand_notify")
             Text(
-                if (targets.isEmpty()) "知らせる先がまだありません。⚙ 設定 →「スマートフォンへのお知らせ」で、スマートフォンを選んでください（どのお知らせも同じ先に知らせます）。"
-                else "知らせる先：" + targets.joinToString("、") { it.removePrefix("notify.mobile_app_") } + "（⚙ 設定 →「スマートフォンへのお知らせ」で変えられます）",
+                if (targets.isEmpty()) "知らせる先がまだありません。⚙️ 設定 →「スマートフォンへのお知らせ」で、スマートフォンを選んでください（どのお知らせも同じ先に知らせます）。"
+                else "知らせる先：" + targets.joinToString("、") { it.removePrefix("notify.mobile_app_") } + "（⚙️ 設定 →「スマートフォンへのお知らせ」で変えられます）",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (targets.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         // 3. 余剰でエアコンを先に動かす
-        OptionCard("❄ 電気が余っているときに、エアコンを先に動かす", "動いているエアコンだけ、冷房は少し下げ・暖房は少し上げて、夕方に買う電気を減らします。買う電気が増えたら元の温度に戻します（人が温度を変えていたら、そのままにします）。エアコンを勝手に入れることはありません。",
+        OptionCard("❄️ 電気が余っているときに、エアコンを先に動かす", "動いているエアコンだけ、冷房は少し下げ・暖房は少し上げて、夕方に買う電気を減らします。買う電気が増えたら元の温度に戻します（人が温度を変えていたら、そのままにします）。エアコンを勝手に入れることはありません。",
             conf.bool("ss_aircon"), { vm.setServerConf("ss_aircon", it) }) {
             ChoiceRow("売電がこれ以上で10分続いたら", listOf(0.5, 1.0, 1.5, 2.0), conf.num("ss_aircon_kw", 1.0), ::kwText) { vm.setServerConf("ss_aircon_kw", it) }
             ChoiceRow("変える温度", listOf(0.5, 1.0, 1.5, 2.0), conf.num("ss_aircon_offset", 1.0), { "${it}℃" }) { vm.setServerConf("ss_aircon_offset", it) }
@@ -241,7 +241,7 @@ fun SetupGuideCard(vm: MainViewModel, onOpen: (String) -> Unit) {
                 Text("👋 はじめての設定（4つの手順）", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = { open = false }) { Text("たたむ") }
             }
-            Text("順番に開いて設定すると、すぐに使い始められます。あとから ⚙ 設定 でいつでも変えられます。", style = MaterialTheme.typography.bodySmall)
+            Text("順番に開いて設定すると、すぐに使い始められます。あとから ⚙️ 設定 でいつでも変えられます。", style = MaterialTheme.typography.bodySmall)
             HorizontalDivider()
             listOf(
                 Triple("rooms", "① 部屋を決める", rooms.isNotEmpty()),
@@ -280,7 +280,7 @@ fun SimpleTile(e: Entity, vm: MainViewModel) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                when (e.domain) { "light" -> "💡"; "climate" -> "❄"; "fan" -> "🌀"; "cover" -> "🪟"; "scene", "script" -> "▶"; else -> "🔌" },
+                when (e.domain) { "light" -> "💡"; "climate" -> "❄️"; "fan" -> "🌀"; "cover" -> "🪟"; "scene", "script" -> "▶️"; else -> "🔌" },
                 fontSize = 28.sp,
             )
             Text(withRoom(vm.roomNameOf(e.entityId), e.name), style = MaterialTheme.typography.titleMedium, maxLines = 2)
@@ -445,7 +445,7 @@ fun RunAlertSettings(vm: MainViewModel) {
         }
         val targets = conf.strList("demand_notify")
         Text(
-            if (targets.isEmpty()) "知らせる先がまだありません。⚙ 設定 →「スマートフォンへのお知らせ」で、スマートフォンを選んでください（どのお知らせも同じ先に知らせます）。"
+            if (targets.isEmpty()) "知らせる先がまだありません。⚙️ 設定 →「スマートフォンへのお知らせ」で、スマートフォンを選んでください（どのお知らせも同じ先に知らせます）。"
             else "知らせる先：" + targets.joinToString("、") { it.removePrefix("notify.mobile_app_") },
             style = MaterialTheme.typography.bodySmall,
             color = if (targets.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

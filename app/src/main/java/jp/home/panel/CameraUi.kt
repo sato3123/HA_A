@@ -129,7 +129,7 @@ fun CameraTile(e: Entity, vm: MainViewModel) {
                 if (live && liveOk) TileLive(vm, e.entityId, e.name) { liveOk = false }
                 if (!e.unavailable) {
                     Text(
-                        if (live && liveOk) "● ライブ　タップで全画面" else "▶ タップで動画",
+                        if (live && liveOk) "● ライブ　タップで全画面" else "▶️ タップで動画",
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)

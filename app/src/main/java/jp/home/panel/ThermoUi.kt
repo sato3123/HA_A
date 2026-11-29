@@ -137,7 +137,7 @@ fun ThermoSettings(vm: MainViewModel) {
                         val changed = st?.lastChanged?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
                         val stale = changed != null && System.currentTimeMillis() - changed > 6 * 3_600_000L
                         Text(
-                            "$label：$id・最後に変わった ${st?.lastChanged?.let { agoText(it) } ?: "－"}" + if (stale) "　⚠ 6時間以上変わっていません" else "",
+                            "$label：$id・最後に変わった ${st?.lastChanged?.let { agoText(it) } ?: "－"}" + if (stale) "　⚠️ 6時間以上変わっていません" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (stale) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -196,7 +196,7 @@ fun ThermoDetailDialog(vm: MainViewModel) {
     val status by vm.thermoStatus.collectAsState()
     AlertDialog(
         onDismissRequest = { vm.hideThermo() },
-        title = { Text("🌡 " + t.name) },
+        title = { Text("🌡️ " + t.name) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

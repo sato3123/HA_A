@@ -118,7 +118,7 @@ fun PrecondSettings(vm: MainViewModel) {
             Text("サーバーに Home Assistant の鍵の登録が必要です（「エアコン → 自動温度調整」の設定から登録できます）。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         if (conf["tariff_plan"] == null || conf["tariff_plan"] == "") {
-            HelpText("⚙ 設定 →「電気料金」で料金プランを選ぶと、時間帯ごとの単価で計算します（選んでいないときは、どの時間も同じ単価として計算します）。", style = MaterialTheme.typography.bodySmall)
+            HelpText("⚙️ 設定 →「電気料金」で料金プランを選ぶと、時間帯ごとの単価で計算します（選んでいないときは、どの時間も同じ単価として計算します）。", style = MaterialTheme.typography.bodySmall)
         }
         val state = info?.optJSONObject("state")
         rules.forEach { r ->

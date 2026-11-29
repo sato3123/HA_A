@@ -154,7 +154,7 @@ fun DirectCameraSettings(vm: MainViewModel) {
                         Text("📷 " + c.name, style = MaterialTheme.typography.bodyLarge)
                         Text(hostOf(c.mainUrl), style = MaterialTheme.typography.bodySmall)
                     }
-                    TextButton(onClick = { vm.openCamera(c.entityId) }) { Text("▶ 見る") }
+                    TextButton(onClick = { vm.openCamera(c.entityId) }) { Text("▶️ 見る") }
                     TextButton(onClick = { editing = c }) { Text("✎ 編集") }
                 }
             }

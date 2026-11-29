@@ -70,7 +70,7 @@ fun TimerStrip(vm: MainViewModel, onOpen: () -> Unit) {
                 onClick = onOpen,
                 label = {
                     Text(
-                        "⏱ " + (if (t.label.isNotBlank()) t.label + " " else "") + formatRemaining(t.remaining(now)) +
+                        "⏱️ " + (if (t.label.isNotBlank()) t.label + " " else "") + formatRemaining(t.remaining(now)) +
                             if (t.running) "" else "（停止中）",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Medium,
@@ -94,7 +94,7 @@ fun TimerDialog(vm: MainViewModel, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("⏱ タイマー") },
+        title = { Text("⏱️ タイマー") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("すぐ始める", style = MaterialTheme.typography.labelLarge)
@@ -153,7 +153,7 @@ fun TimerDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                 }
                 DeviceTimerList(vm)
                 HelpText("音声でも「5分のタイマー」「パスタの3分タイマー」「タイマーの残りは？」「タイマーを止めて」と言えます。", style = MaterialTheme.typography.bodySmall)
-                HelpText("エアコンや照明などを「1時間後に切る」「6時半に暖房」にするときは、その機器の名前をタップして開く画面の「⏲ タイマー」から設定します。", style = MaterialTheme.typography.bodySmall)
+                HelpText("エアコンや照明などを「1時間後に切る」「6時半に暖房」にするときは、その機器の名前をタップして開く画面の「⏲️ タイマー」から設定します。", style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
@@ -236,7 +236,7 @@ fun ScreensaverOverlay(vm: MainViewModel) {
             ScreensaverWeather(weather, forecast)
             timers.forEach {
                 Text(
-                    "⏱ " + (if (it.label.isNotBlank()) it.label + " " else "") + formatRemaining(it.remaining(tick)),
+                    "⏱️ " + (if (it.label.isNotBlank()) it.label + " " else "") + formatRemaining(it.remaining(tick)),
                     fontSize = 22.sp, color = Color.White,
                 )
             }

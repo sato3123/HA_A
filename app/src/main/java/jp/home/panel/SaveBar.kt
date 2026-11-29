@@ -50,7 +50,7 @@ fun SettingsSaveBar(vm: MainViewModel) {
         SaveStatus.SAVING -> Triple("…", "保存しています…", MaterialTheme.colorScheme.onSurfaceVariant)
         SaveStatus.SAVED -> Triple("✓", "保存しました（$t・${st.where}）", MaterialTheme.colorScheme.primary)
         SaveStatus.CONFIRMED -> Triple("✓", "保存されています（$t に${st.where}で確かめました）" + if (st.msg.isNotBlank()) "・${st.msg}" else "", MaterialTheme.colorScheme.primary)
-        SaveStatus.ERROR -> Triple("⚠", "保存できませんでした：${st.msg}", MaterialTheme.colorScheme.error)
+        SaveStatus.ERROR -> Triple("⚠️", "保存できませんでした：${st.msg}", MaterialTheme.colorScheme.error)
         else -> Triple("ⓘ", "この画面の設定は、選ぶとその場で保存されます", MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {

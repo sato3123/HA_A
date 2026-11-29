@@ -161,7 +161,7 @@ fun OperationLogScreen(vm: MainViewModel) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(24 to "24時間", 72 to "3日", 168 to "7日").forEach { (h, l) -> FilterChip(selected = hours == h, onClick = { hours = h }, label = { Text(l) }, colors = chip) }
             Text("　")
-            listOf("all" to "すべて", "user" to "👤 人", "auto" to "⚙ 自動化", "server" to "🖥 サーバー").forEach { (k, l) ->
+            listOf("all" to "すべて", "user" to "👤 人", "auto" to "⚙️ 自動化", "server" to "🖥 サーバー").forEach { (k, l) ->
                 FilterChip(selected = kind == k, onClick = { kind = k; who = null }, label = { Text(l) }, colors = chip)
             }
             OutlinedButton(onClick = { reload++ }) { Text("読み直す") }
@@ -189,7 +189,7 @@ fun OperationLogScreen(vm: MainViewModel) {
                 Row {
                     Text(z.format(tf), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(52.dp))
                     Text(
-                        (when (r.kind) { "user" -> "👤 "; "server" -> "🖥 "; else -> "⚙ " }) + r.who,
+                        (when (r.kind) { "user" -> "👤 "; "server" -> "🖥 "; else -> "⚙️ " }) + r.who,
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(150.dp),
                     )
                     Text(r.what, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))

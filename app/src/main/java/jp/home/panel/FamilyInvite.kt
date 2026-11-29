@@ -72,7 +72,7 @@ fun FamilyInviteSection(vm: MainViewModel) {
             "家族は家の Wi-Fi につないだ端末のカメラで読み取り、出てきたページからアプリを入れます（iPad・iPhone の入れ方も出ます）。" +
             "ログインには、Home Assistant でその人のために作ったユーザーを使います（管理者ではないユーザーがおすすめ）。", style = MaterialTheme.typography.bodySmall)
         if (server.isBlank()) {
-            Text("ホームパネルのサーバーのアドレスを、⚙ 設定 →「接続」で入れてください", color = MaterialTheme.colorScheme.error)
+            Text("ホームパネルのサーバーのアドレスを、⚙️ 設定 →「接続」で入れてください", color = MaterialTheme.colorScheme.error)
             return@Column
         }
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
@@ -97,7 +97,7 @@ fun FamilyInviteSection(vm: MainViewModel) {
                         busy = false
                     }
                 }) { Text(if (busy) "作っています…" else "招待コードを作る") }
-                Text("管理者の操作です（⚙ 設定 →「アカウント」の管理者ログイン、または管理者のユーザーでログインしているとき）。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("管理者の操作です（⚙️ 設定 →「アカウント」の管理者ログイン、または管理者のユーザーでログインしているとき）。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }

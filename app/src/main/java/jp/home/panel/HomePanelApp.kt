@@ -13,7 +13,7 @@ class HomePanelApp : Application() {
         super.onCreate()
         // 時刻はすべて日本時間で表示し、1日の切り替わりも日本時間の0:00にする
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"))
-        // 端末に無い絵文字だけ、アプリに入れたフォントで出す（Fire OS 5 では ⏱ ⚙ などが □ になるため）
+        // 端末に無い絵文字だけ、アプリに入れたフォントで出す（Fire OS 5 では ⏱️ ⚙️ などが □ になるため）
         runCatching {
             androidx.emoji2.text.EmojiCompat.init(
                 androidx.emoji2.bundled.BundledEmojiCompatConfig(this).setReplaceAll(false),

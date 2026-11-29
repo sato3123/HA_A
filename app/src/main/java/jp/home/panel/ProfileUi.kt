@@ -71,7 +71,7 @@ fun AutomationQuick(vm: MainViewModel) {
                     done = "「${e.name}」を実行しました"
                 }) {
                     Text(
-                        (when (e.domain) { "scene" -> "🎬 "; "script" -> "▶ "; else -> if (e.state == "on") "⚡ " else "⏸ " }) + e.name,
+                        (when (e.domain) { "scene" -> "🎬 "; "script" -> "▶️ "; else -> if (e.state == "on") "⚡ " else "⏸️ " }) + e.name,
                     )
                 }
             }

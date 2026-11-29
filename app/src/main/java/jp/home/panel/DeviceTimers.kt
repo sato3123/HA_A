@@ -55,12 +55,12 @@ fun remainText(ms: Long): String {
     return if (m >= 60) "${m / 60}時間${if (m % 60 > 0) "${m % 60}分" else ""}" else "${m}分"
 }
 
-/** タイルの名前の下に出す「⏲ 22:30 に切る」 */
+/** タイルの名前の下に出す「⏲️ 22:30 に切る」 */
 @Composable
 fun TimerBadge(e: Entity, vm: MainViewModel) {
     val timers by vm.deviceTimers.collectAsState()
     val t = timers.filter { it.entity == e.entityId }.minByOrNull { it.atMs } ?: return
-    Text("⏲ ${timerTimeText(t.atMs)} に${t.label}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+    Text("⏲️ ${timerTimeText(t.atMs)} に${t.label}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
 }
 
 /** 詳細パネル：この機器のタイマー（「1時間後に切る」「6:30 に暖房」など） */
@@ -94,7 +94,7 @@ fun DeviceTimerSection(e: Entity, vm: MainViewModel) {
         } else vm.addDeviceTimer(e, action, JSONObject(), atMs, afterMin)
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("⏲ タイマー", style = MaterialTheme.typography.labelLarge)
+        Text("⏲️ タイマー", style = MaterialTheme.typography.labelLarge)
         mine.forEach { t ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("${timerTimeText(t.atMs)} に${t.label}（あと${remainText(t.atMs - now)}）", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))

@@ -2831,12 +2831,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun ecoManualStart() = viewModelScope.launch {
         if (isServerMode) {
-            if (serverPost("/heat", JSONObject().put("action", "start"))) toastRequest.tryEmit("♨ 沸き増しを始めました")
+            if (serverPost("/heat", JSONObject().put("action", "start"))) toastRequest.tryEmit("♨️ 沸き増しを始めました")
             return@launch
         }
         val d = ecoDevice() ?: run { toastRequest.tryEmit("エコキュートが見つかりません"); return@launch }
         if (d.canSet(0xC0)) echonet.setWaterHeater(d.key, listOf(Prop(0xC0, bytesOf(0x41))))
-        if (ecoSet(d, listOf(Prop(0xB0, bytesOf(0x42))), "手動で沸き増しを始めました")) { shByUs = false; toastRequest.tryEmit("♨ 沸き増しを始めました") }
+        if (ecoSet(d, listOf(Prop(0xB0, bytesOf(0x42))), "手動で沸き増しを始めました")) { shByUs = false; toastRequest.tryEmit("♨️ 沸き増しを始めました") }
         else toastRequest.tryEmit("エコキュートが沸き増しを受け付けませんでした")
         updateSolarView()
     }
@@ -2909,7 +2909,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     /** エネルギーシフトが使えない機種：晴れの予報の夜だけタンクの運転モードを「節約」に。昼の時間帯のあと「標準」に戻す */
     private suspend fun tankPlan(d: ElDevice, sunny: Boolean, dayName: String, result: (Boolean, String, Boolean?) -> Boolean): Boolean {
-        val unsup = "⚠ このエコキュートは、エネルギーシフトもタンクの運転モードも外から変えられない機種です。夜はいつもどおり沸かし、昼に余った電気での沸き増しだけ行います" +
+        val unsup = "⚠️ このエコキュートは、エネルギーシフトもタンクの運転モードも外から変えられない機種です。夜はいつもどおり沸かし、昼に余った電気での沸き増しだけ行います" +
             "（夜の沸き上げを減らしたいときは、エコキュートのアプリ・リモコンの昼間沸き上げやソーラーチャージなどの設定を使ってください）"
         if (!d.canSet(0xB6)) return result(true, unsup, sunny)
         val remain = d.props[0xE1]?.u16()
@@ -3186,7 +3186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             throw e
         } catch (e: Exception) {
             energyHoursStatus.value = "ホームパネルのサーバー（${shServer.value}）から記録を読めませんでした：${e.message}" +
-                "（⚙ 設定 →「おひさま沸き上げ」でサーバーと AiSEG2 を設定してください）"
+                "（⚙️ 設定 →「おひさま沸き上げ」でサーバーと AiSEG2 を設定してください）"
         }
     }
 
@@ -3476,8 +3476,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (!elEnabled.value) { shStatus = "ECHONET Lite がオフです（⚙ 設定 →「ECHONET Lite」）"; return }
-        val d0 = ecoDevice() ?: run { shStatus = "エコキュートが見つかりません（⚙ 設定 →「ECHONET Lite」で「機器を探す」）"; return }
+        if (!elEnabled.value) { shStatus = "ECHONET Lite がオフです（⚙️ 設定 →「ECHONET Lite」）"; return }
+        val d0 = ecoDevice() ?: run { shStatus = "エコキュートが見つかりません（⚙️ 設定 →「ECHONET Lite」で「機器を探す」）"; return }
         val now = java.time.LocalTime.now()
         val inWindow = now.hour >= shStart.value && now.hour < shEnd.value
         if (inWindow || System.currentTimeMillis() - d0.updatedAt > 55_000) echonet.refresh(d0.key)
@@ -3536,7 +3536,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (surplus == null) {
-            shStatus = "余った電気の量が分かりません（⚙ 設定 →「おひさま沸き上げ」で読み取り先を選んでください）"
+            shStatus = "余った電気の量が分かりません（⚙️ 設定 →「おひさま沸き上げ」で読み取り先を選んでください）"
             return
         }
         val kw = { w: Double -> String.format("%.1f", w / 1000) }

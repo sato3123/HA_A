@@ -126,7 +126,7 @@ fun ClimateAutoSettings(vm: MainViewModel) {
                     Text(
                         if (server == null) "サーバーの様子を読んでいます…"
                         else if (tokenSet) "✓ サーバーに Home Assistant の鍵（トークン）が登録されています"
-                        else "⚠ サーバーが Home Assistant を操作するための鍵（トークン）がまだありません。下のボタンで登録してください",
+                        else "⚠️ サーバーが Home Assistant を操作するための鍵（トークン）がまだありません。下のボタンで登録してください",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (server != null && !tokenSet) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer,
                     )
@@ -166,7 +166,7 @@ fun ClimateAutoSettings(vm: MainViewModel) {
                         FilterChip(selected = r.source == "ac", onClick = { save(r.copy(source = "ac")) }, label = { Text("エアコンの室温") }, colors = chip)
                         thermos.forEach { t ->
                             FilterChip(selected = r.source == t.key, onClick = { save(r.copy(source = t.key)) },
-                                label = { Text("🌡 " + t.name + (t.temperature?.let { " ${fmt(it)}℃" } ?: "")) }, colors = chip)
+                                label = { Text("🌡️ " + t.name + (t.temperature?.let { " ${fmt(it)}℃" } ?: "")) }, colors = chip)
                         }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -205,7 +205,7 @@ fun ClimateDetailDialog(vm: MainViewModel, entityId: String, onDismiss: () -> Un
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
-        title = { Text("❄ " + (e?.name ?: st?.optString("name") ?: entityId)) },
+        title = { Text("❄️ " + (e?.name ?: st?.optString("name") ?: entityId)) },
         text = {
             Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val mode = e?.state ?: st?.optString("mode")

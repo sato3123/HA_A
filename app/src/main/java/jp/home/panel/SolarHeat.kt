@@ -59,7 +59,7 @@ fun EcoCuteCard(vm: MainViewModel) {
                     when {
                         s.serverError != null -> "サーバーに届きません"
                         !s.online -> "応答なし"
-                        s.heating == true -> "♨ 沸き上げ中"
+                        s.heating == true -> "♨️ 沸き上げ中"
                         else -> "沸き上げ停止中"
                     },
                     style = MaterialTheme.typography.labelLarge,
@@ -79,7 +79,7 @@ fun EcoCuteCard(vm: MainViewModel) {
                 pct?.let { LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth()) }
             }
             Text(
-                "☀ おひさま沸き上げ：" + if (enabled) s.status else "オフ",
+                "☀️ おひさま沸き上げ：" + if (enabled) s.status else "オフ",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (enabled) s.plan?.let { p ->
@@ -98,7 +98,7 @@ fun EcoCuteCard(vm: MainViewModel) {
                 val d = runCatching { java.time.LocalDate.parse(f.optString("date")) }.getOrNull()
                 val label = when (d) { java.time.LocalDate.now() -> "今日"; java.time.LocalDate.now().plusDays(1) -> "明日"; else -> d?.let { "${it.monthValue}/${it.dayOfMonth}" } ?: "" }
                 Text(
-                    "🌤 $label の昼の予想：発電 ${String.format("%.1f", f.optDouble("gen"))}kWh・余り ${String.format("%.1f", f.optDouble("surplus"))}kWh" +
+                    "🌤️ $label の昼の予想：発電 ${String.format("%.1f", f.optDouble("gen"))}kWh・余り ${String.format("%.1f", f.optDouble("surplus"))}kWh" +
                         "（沸かすのに必要 ${String.format("%.1f", f.optDouble("need"))}kWh）",
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -293,14 +293,14 @@ fun SolarHeatSettings(vm: MainViewModel) {
                 val ah by vm.serverAisegHa.collectAsState()
                 SwitchRow("回路の電力を Home Assistant に送る", sc["aiseg_to_ha"] != false,
                     sub = "いまの電力が読める回路（100V）を「AiSEG2 〇〇」というセンサー（W）として Home Assistant に送ります。スケジュール・オートメーションの「消費電力の条件」で回路を選べるようになります（例：夜1時に洗濯機の回路が5Wより低ければスイッチを入れる）。" +
-                        (ah?.let { a -> if (!a.isNull("error") && a.optString("error").isNotBlank()) "　⚠ ${a.optString("error")}" else if (a.optInt("count") > 0) "　いま ${a.optInt("count")} 回路を送っています" else "" } ?: "")) {
+                        (ah?.let { a -> if (!a.isNull("error") && a.optString("error").isNotBlank()) "　⚠️ ${a.optString("error")}" else if (a.optInt("count") > 0) "　いま ${a.optInt("count")} 回路を送っています" else "" } ?: "")) {
                     vm.setServerConf("aiseg_to_ha", it)
                 }
             }
             view?.serverError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }
         if (!elOn && where != "server") {
-            Text("先に ⚙ 設定 →「ECHONET Lite」をオンにして、「機器を探す」でエコキュートを見つけてください。", color = MaterialTheme.colorScheme.error)
+            Text("先に ⚙️ 設定 →「ECHONET Lite」をオンにして、「機器を探す」でエコキュートを見つけてください。", color = MaterialTheme.colorScheme.error)
         }
         SwitchRow("おひさま沸き上げを使う", enabled, sub = view?.status) { vm.setSolarHeat(enabled = it) }
 
@@ -330,7 +330,7 @@ fun SolarHeatSettings(vm: MainViewModel) {
         Text("エコキュート", style = MaterialTheme.typography.labelLarge)
         val heaters = vm.waterHeaters
         if (heaters.isEmpty()) {
-            HelpText("見つかっていません。⚙ 設定 →「ECHONET Lite」で「機器を探す」を押してください（AiSEG2 や無線 LAN アダプターでつながっているエコキュートが見つかります）。",
+            HelpText("見つかっていません。⚙️ 設定 →「ECHONET Lite」で「機器を探す」を押してください（AiSEG2 や無線 LAN アダプターでつながっているエコキュートが見つかります）。",
                 style = MaterialTheme.typography.bodySmall)
         } else {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -388,7 +388,7 @@ fun SolarHeatSettings(vm: MainViewModel) {
         Text(
             (if (vm.hasMeter) "スマートメーターが見つかりました。15秒ごとに売電・買電をリアルタイムに読み、沸き増し中に電気を買い始めたら3分で自動に戻します。"
             else "スマートメーター・分電盤（電力の計測）は見つかっていません。スマートメーターは Wi-Fi ではなく専用の無線（Bルート）でしか話さないため、" +
-                "Panasonic のスマートコスモなどの分電盤が AiSEG2 を通して見えるか、Bルート用の機器が必要です。⚙ 設定 →「ECHONET Lite」の「すべてのアドレスに問い合わせ」も試してください。") +
+                "Panasonic のスマートコスモなどの分電盤が AiSEG2 を通して見えるか、Bルート用の機器が必要です。⚙️ 設定 →「ECHONET Lite」の「すべてのアドレスに問い合わせ」も試してください。") +
                 "「自動」は、スマートメーターがあればそれを、なければ Home Assistant のセンサーを使います。",
             style = MaterialTheme.typography.bodySmall,
         )

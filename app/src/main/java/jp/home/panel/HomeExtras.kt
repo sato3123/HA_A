@@ -71,7 +71,7 @@ fun LiveStrip(vm: MainViewModel) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                v.genW?.let { LiveItem("☀ 発電", "${kw(it)}kW", Color(0xFF66BB6A)) }
+                v.genW?.let { LiveItem("☀️ 発電", "${kw(it)}kW", Color(0xFF66BB6A)) }
                 v.useW?.let { LiveItem("🏠 消費", "${kw(it)}kW", Color(0xFFFFB74D)) }
                 v.surplusW?.let {
                     if (it >= 0) LiveItem("⚡ 売電", "${kw(it)}kW", Color(0xFF42A5F5)) else LiveItem("⚡ 買電", "${kw(-it)}kW", Color(0xFFEF5350))
@@ -79,7 +79,7 @@ fun LiveStrip(vm: MainViewModel) {
                 val eco = when {
                     awayUntil > System.currentTimeMillis() -> "🧳 留守"
                     v.ecoOnline == false -> "応答なし"
-                    v.heating == true -> "♨ 沸き上げ中"
+                    v.heating == true -> "♨️ 沸き上げ中"
                     v.heating == false -> "停止中"
                     else -> null
                 }
@@ -111,17 +111,17 @@ fun LiveStrip(vm: MainViewModel) {
                 }
             } else {
                 v.guard?.takeIf { it.optBoolean("active") }?.let { g ->
-                    Text("⏸ 買電が多いので、お湯の沸き上げを一時停止しています（${g.optString("reason")}）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    Text("⏸️ 買電が多いので、お湯の沸き上げを一時停止しています（${g.optString("reason")}）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                 }
             }
             v.selfsuff?.optJSONObject("alert")?.let { a ->
                 if (System.currentTimeMillis() - (a.optDouble("at") * 1000).toLong() < 30 * 60_000) {
-                    Text("☀ " + a.optString("message"), style = MaterialTheme.typography.bodySmall, color = Color(0xFF66BB6A))
+                    Text("☀️ " + a.optString("message"), style = MaterialTheme.typography.bodySmall, color = Color(0xFF66BB6A))
                 }
             }
             v.demandAlert?.let { a ->
                 if (System.currentTimeMillis() - (a.optDouble("at") * 1000).toLong() < 30 * 60_000) {
-                    Text("⚠ " + a.optString("message"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text("⚠️ " + a.optString("message"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -292,7 +292,7 @@ private fun GroupEditor(vm: MainViewModel, g0: MainViewModel.DeviceGroup, onDism
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(name, { name = it.take(30) }, label = { Text("ボタンの名前（例：おやすみ・出かける）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("", "🌙", "🚪", "💡", "⏻", "📺", "❄").forEach { ic ->
+                    listOf("", "🌙", "🚪", "💡", "⏻", "📺", "❄️").forEach { ic ->
                         FilterChip(selected = icon == ic, onClick = { icon = ic }, label = { Text(ic.ifBlank { "なし" }) }, colors = chip)
                     }
                 }
@@ -497,7 +497,7 @@ fun HeatGuardSettings(vm: MainViewModel) {
     val chip = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("⏸ 買電が多いときはお湯を沸かさない", style = MaterialTheme.typography.titleSmall)
+            Text("⏸️ 買電が多いときはお湯を沸かさない", style = MaterialTheme.typography.titleSmall)
             Text("買電が目安以上になったとき（または30分の電力が注意の値を超えそうなとき）に、エコキュートの沸き上げを一時停止し、下がったら元に戻します。" +
                 "夜の沸き上げにも効きます。お湯が少ないとき（20%未満）は止めず、止めるのは長くても1時間です。", style = MaterialTheme.typography.labelSmall)
         }

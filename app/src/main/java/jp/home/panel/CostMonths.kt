@@ -63,7 +63,7 @@ fun MonthlyCostSection(vm: MainViewModel) {
             val arr = d.optJSONArray("months")
             val rows = (0 until (arr?.length() ?: 0)).mapNotNull { arr!!.optJSONObject(it) }   // 新しい月が先
             if (rows.isEmpty()) {
-                HelpText("まだ記録がありません。⚙ 設定 →「電気料金」で電力会社とプランを選ぶと、サーバーの記録と Home Assistant のエネルギーの記録から計算します。", style = MaterialTheme.typography.bodySmall)
+                HelpText("まだ記録がありません。⚙️ 設定 →「電気料金」で電力会社とプランを選ぶと、サーバーの記録と Home Assistant のエネルギーの記録から計算します。", style = MaterialTheme.typography.bodySmall)
             } else {
                 val byYm = rows.associateBy { it.optString("ym") }
                 val cur = byYm[sel] ?: rows.first()

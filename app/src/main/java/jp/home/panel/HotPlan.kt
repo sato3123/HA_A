@@ -102,7 +102,7 @@ fun HotPlanSummary(vm: MainViewModel) {
         Text("🛁 ${dayText(e.optString("date"))}の夕方（${e.optInt("from")}時）に残しておく（今夜の沸き上げ ${e.optInt("to").let { if (it > 24) "翌${it - 24}" else "$it" }}時まで使う分）：" + needText(e), style = MaterialTheme.typography.bodySmall)
     }
     p.optJSONObject("day_store")?.takeIf { it.optBoolean("on") && !it.isNull("target") }?.let { d ->
-        Text("☀ 昼に余った電気では ${d.optInt("target")}L まで沸かします（${d.optString("how")}）", style = MaterialTheme.typography.bodySmall)
+        Text("☀️ 昼に余った電気では ${d.optInt("target")}L まで沸かします（${d.optString("how")}）", style = MaterialTheme.typography.bodySmall)
     }
     // 今日の湯はり（夕方の時刻より前の分は、夕方に残す量から差し引いた）
     val bath by vm.serverBath.collectAsState()
@@ -116,11 +116,11 @@ fun HotPlanSummary(vm: MainViewModel) {
     p.optJSONObject("prep")?.let { st ->
         when {
             st.optBoolean("heating") -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("♨ 夕方の準備のために沸かしています", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                Text("♨️ 夕方の準備のために沸かしています", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                 PrepCancelButton(vm)
             }
             st.has("cancelled") -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("⏹ ${st.optString("cancelled")} に手でやめました（今日は夕方の沸き上げをしません）", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Text("⏹️ ${st.optString("cancelled")} に手でやめました（今日は夕方の沸き上げをしません）", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 androidx.compose.material3.TextButton(onClick = { vm.prepResume() }) { Text("見張りに戻す") }
             }
             st.optJSONObject("met") != null -> st.optJSONObject("met")!!.let { m ->
@@ -339,7 +339,7 @@ private fun TempLearnInfo(vm: MainViewModel, l: JSONObject) {
     val on = l.optBoolean("enabled", true)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("🌡 気温を見込んで沸かす量を決める", style = MaterialTheme.typography.labelLarge)
+            Text("🌡️ 気温を見込んで沸かす量を決める", style = MaterialTheme.typography.labelLarge)
             HelpText("寒い日にお湯を多く使う度合いと、外気との温度差で冷めて減る量を記録から学び、翌日の気温の予報で予想を直します。", style = MaterialTheme.typography.bodySmall)
         }
         Switch(checked = on, onCheckedChange = { vm.setServerConf("hot_temp_learn", it) })

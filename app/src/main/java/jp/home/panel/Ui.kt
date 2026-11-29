@@ -267,16 +267,16 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
             ClimateQuickButton(vm, compact)
             if (!clockShown) mic()
             TopButton("？", "使い方", compact) { showHelp = true }
-            TopButton("⏱", "タイマー", compact) { showTimers = true }
+            TopButton("⏱️", "タイマー", compact) { showTimers = true }
             TopButton("⏰", "自動化", compact) { showAuto = true }
-            TopButton("⚙", "設定", compact) { showSettings = true }
+            TopButton("⚙️", "設定", compact) { showSettings = true }
         }
     }
     val roomClimate: (Room, List<Entity>) -> String = { room, list ->
         val t = thermos.firstOrNull { it.tempEntity != null && roomKeyOf(it.tempEntity, overrides, areas, rooms) == room.key && it.temperature != null }
         val ac = if (t == null) list.firstOrNull { it.domain == "climate" && it.attributes.num("current_temperature") != null } else null
         listOfNotNull(
-            (t?.temperature ?: ac?.attributes?.num("current_temperature"))?.let { "🌡${fmt(Math.round(it * 10) / 10.0)}℃" },
+            (t?.temperature ?: ac?.attributes?.num("current_temperature"))?.let { "🌡️${fmt(Math.round(it * 10) / 10.0)}℃" },
             (t?.humidity ?: ac?.attributes?.num("current_humidity"))?.let { "💧${Math.round(it)}%" },
         ).joinToString(" ")
     }
@@ -318,7 +318,7 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
                     if (visible.any { it.section == HomeSection.DEVICES }) {
                         if (entities.isEmpty()) {
                             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                if (conn == Conn.CONNECTED) Text("表示する機器がありません（⚙ 設定 から選べます）") else CircularProgressIndicator()
+                                if (conn == Conn.CONNECTED) Text("表示する機器がありません（⚙️ 設定 から選べます）") else CircularProgressIndicator()
                             }
                         } else {
                             val keyOf = { e: Entity -> roomKeyOf(e.entityId, overrides, areas, rooms) }
@@ -355,7 +355,7 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
             item(span = { full(this) }) { EnergySummaryCard(vm, onOpen = { showEnergyDetail = true }) }
             val big = entities.filter { it.domain in simpleDomains() }
             if (big.isEmpty()) {
-                item(span = { full(this) }) { Text("かんたん表示に出せる機器（照明・エアコン・スイッチなど）がありません（⚙ 設定 → 部屋と機器 で選べます）") }
+                item(span = { full(this) }) { Text("かんたん表示に出せる機器（照明・エアコン・スイッチなど）がありません（⚙️ 設定 → 部屋と機器 で選べます）") }
             }
             items(big, key = { "s_" + it.entityId }) { e -> SimpleTile(e, vm) }
             item(span = { full(this) }) {
@@ -385,7 +385,7 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
                         item(span = { full(this) }) {
                             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                                 if (conn == Conn.CONNECTED) {
-                                    Text("表示する機器がありません（⚙ 設定 から選べます）")
+                                    Text("表示する機器がありません（⚙️ 設定 から選べます）")
                                 } else {
                                     CircularProgressIndicator()
                                 }
@@ -411,7 +411,7 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
                                 val t = thermos.firstOrNull { it.tempEntity != null && roomKeyOf(it.tempEntity, overrides, areas, rooms) == room.key && it.temperature != null }
                                 val ac = if (t == null) list.firstOrNull { it.domain == "climate" && it.attributes.num("current_temperature") != null } else null
                                 val climate = listOfNotNull(
-                                    (t?.temperature ?: ac?.attributes?.num("current_temperature"))?.let { "🌡 ${fmt(Math.round(it * 10) / 10.0)}℃" },
+                                    (t?.temperature ?: ac?.attributes?.num("current_temperature"))?.let { "🌡️ ${fmt(Math.round(it * 10) / 10.0)}℃" },
                                     (t?.humidity ?: ac?.attributes?.num("current_humidity"))?.let { "💧 ${Math.round(it)}%" },
                                 ).joinToString("　")
                                 Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 8.dp)) {
@@ -510,7 +510,7 @@ private fun ClimateQuickButton(vm: MainViewModel, compact: Boolean) {
     var open by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<String?>(null) }
     TextButton(onClick = { open = true; if (onServer) vm.loadClimateServer() }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-        Text(if (compact) (if (enabled) "❄" else "❄✕") else "❄ 自動調整：" + if (enabled) "オン" else "オフ",
+        Text(if (compact) (if (enabled) "❄️" else "❄️✕") else "❄️ 自動調整：" + if (enabled) "オン" else "オフ",
             style = MaterialTheme.typography.labelLarge,
             color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -550,7 +550,7 @@ private fun CtlModeButton(vm: MainViewModel, compact: Boolean) {
     val all by vm.allEntities.collectAsState()
     if (!el || links.isEmpty()) return
     var open by remember { mutableStateOf(false) }
-    val now = if (all.any { it.attributes.optString("via") == "echonet" }) "🏠 ECHONET" else "☁ HA"
+    val now = if (all.any { it.attributes.optString("via") == "echonet" }) "🏠 ECHONET" else "☁️ HA"
     TextButton(onClick = { open = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
         Text(if (compact) now.take(2) else "操作：" + when (mode) { "ha" -> "HA"; "echonet" -> "ECHONET"; else -> "自動" } + "（$now）",
             style = MaterialTheme.typography.labelLarge)
@@ -588,7 +588,7 @@ private fun ConnectionBadge(conn: Conn, route: Route?, showLabel: Boolean = true
     val (icon, color, label) = when (conn) {
         Conn.CONNECTED -> if (route?.remote == true) Triple("🌏", Color(0xFF42A5F5), "外出先から接続") else Triple("🏠", Color(0xFF66BB6A), "家の中から接続")
         Conn.CONNECTING -> Triple("⏳", Color(0xFFFFCA28), "接続しています")
-        Conn.RETRYING -> Triple("⚠", Color(0xFFEF5350), "再接続待ち")
+        Conn.RETRYING -> Triple("⚠️", Color(0xFFEF5350), "再接続待ち")
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -674,7 +674,7 @@ fun WeatherBlock(weather: Entity?, forecast: List<JSONObject>, modifier: Modifie
             val sub = listOfNotNull(
                 todayF?.num("temperature")?.let { "最高${fmt(it)}°" },
                 todayF?.num("templow")?.let { "最低${fmt(it)}°" },
-                todayF?.num("precipitation_probability")?.let { "☂${fmt(it)}%" },
+                todayF?.num("precipitation_probability")?.let { "☂️${fmt(it)}%" },
             )
             if (sub.isNotEmpty()) Text(sub.joinToString(" "), style = MaterialTheme.typography.labelMedium)
         }

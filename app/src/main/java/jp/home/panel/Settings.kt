@@ -151,7 +151,7 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("大きなボタンだけのホーム画面にする", style = MaterialTheme.typography.bodyLarge)
-                        HelpText("照明・エアコン・スイッチなどを大きなボタンで出し、タップで入／切します。家族や初めての人向け。細かい操作は ⚙ 設定 でオフに戻すとできます。", style = MaterialTheme.typography.bodySmall)
+                        HelpText("照明・エアコン・スイッチなどを大きなボタンで出し、タップで入／切します。家族や初めての人向け。細かい操作は ⚙️ 設定 でオフに戻すとできます。", style = MaterialTheme.typography.bodySmall)
                     }
                     androidx.compose.material3.Switch(checked = simple, onCheckedChange = { vm.setSimpleMode(it) })
                 }
@@ -684,12 +684,12 @@ data class MenuItem(val key: String, val icon: String, val title: String, val su
 val SETTINGS_MENU = listOf(
     MenuItem("display", "🎨", "ホーム画面", "並べ方・かんたん表示・配色", "表示", "家族 ユーザー 天気 1画面 タブレット"),
     MenuItem("rooms", "🚪", "部屋と機器", "部屋の順番・表示する機器", "表示", "エリア 追加"),
-    MenuItem("thermo", "🌡", "温度計", "表示する温度計", "表示", "SwitchBot 湿度"),
-    MenuItem("screensaver", "🖼", "スクリーンセーバー", "写真・表示までの時間", "表示", "Google フォト アルバム"),
-    MenuItem("solar", "☀", "お湯と太陽光", "エコキュートの沸き上げ", "電気・お湯", "おひさま 夜 夕方 余剰 サーバー 沸き上げ温度"),
+    MenuItem("thermo", "🌡️", "温度計", "表示する温度計", "表示", "SwitchBot 湿度"),
+    MenuItem("screensaver", "🖼️", "スクリーンセーバー", "写真・表示までの時間", "表示", "Google フォト アルバム"),
+    MenuItem("solar", "☀️", "お湯と太陽光", "エコキュートの沸き上げ", "電気・お湯", "おひさま 夜 夕方 余剰 サーバー 沸き上げ温度"),
     MenuItem("tariff", "💴", "電気料金", "プラン・月ごとの電気代", "電気・お湯", "単価 売電 燃料費調整"),
     MenuItem("selfsuff", "🌱", "自給率を上げる", "余った電気を使う", "電気・お湯", "充電 お得 蓄電池"),
-    MenuItem("climate", "❄", "自動温度調整", "温度の範囲で冷房・暖房", "エアコン", "自動"),
+    MenuItem("climate", "❄️", "自動温度調整", "温度の範囲で冷房・暖房", "エアコン", "自動"),
     MenuItem("precond", "🎯", "目標の時刻に快適に", "安くつける時刻と温度", "エアコン", "予約 最安"),
     MenuItem("runalert", "⏰", "つけっぱなし", "長く動いていたら知らせる", "エアコン", "お知らせ 通知"),
     MenuItem("notify", "🔔", "スマートフォンへのお知らせ", "知らせる先・30分の電気の上限", "お知らせ・声", "通知 デマンド"),
@@ -701,7 +701,7 @@ val SETTINGS_MENU = listOf(
     MenuItem("family", "👪", "家族に配る", "招待コード・QR でアプリを入れる", "その他", "インストール 配布 共有 端末 追加 iPad"),
     MenuItem("account", "👤", "アカウント", "管理者ログイン・ログアウト", "その他", "トークン ユーザー"),
     MenuItem("oplog", "📜", "操作の記録", "だれが・いつ・何を", "その他", "ログ 履歴"),
-    MenuItem("system", "⚙", "アプリの更新・設定の保存", "更新・書き出し・読み込み", "その他", "バージョン バックアップ"),
+    MenuItem("system", "⚙️", "アプリの更新・設定の保存", "更新・書き出し・読み込み", "その他", "バージョン バックアップ"),
 )
 
 @Composable

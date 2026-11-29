@@ -124,7 +124,7 @@ fun EnergyAnalysisDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                         if (hours.any { (it.sellYen ?: 0.0) > 0 }) Total("売電", String.format("%,.0f円", hours.sumOf { it.sellYen ?: 0.0 }), SELL)
                     }
                     val cost by vm.energyCost.collectAsState()
-                    if (cost == null) Text("※ 電気代を出すには、⚙ 設定 →「電気料金」で電力会社とプランを選んでください。", style = MaterialTheme.typography.labelSmall)
+                    if (cost == null) Text("※ 電気代を出すには、⚙️ 設定 →「電気料金」で電力会社とプランを選んでください。", style = MaterialTheme.typography.labelSmall)
                     else cost?.optJSONObject("months")?.let { ms ->
                         ms.keys().asSequence().sorted().toList().takeLast(2).forEach { k ->
                             val m = ms.optJSONObject(k) ?: return@forEach
@@ -305,7 +305,7 @@ fun wmoWeather(code: Int?): Pair<String, String> = when (code) {
     in 61..67, in 80..82 -> "🌧️" to "雨"
     in 71..77, 85, 86 -> "❄️" to "雪"
     in 95..99 -> "⛈️" to "雷雨"
-    else -> "🌡" to "－"
+    else -> "🌡️" to "－"
 }
 
 /** 日ごとの電気と、天気・最高/最低気温・日照時間・雨・お湯 */

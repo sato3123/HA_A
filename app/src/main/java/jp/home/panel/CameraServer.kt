@@ -107,11 +107,11 @@ fun CameraRecordingSettings(vm: MainViewModel) {
             style = MaterialTheme.typography.bodySmall,
         )
         st?.let { s ->
-            if (!s.optBoolean("ffmpeg", true)) Text("⚠ サーバーに ffmpeg が入っていません。サーバーのセットアップ（setup.sh）をやり直してください。",
+            if (!s.optBoolean("ffmpeg", true)) Text("⚠️ サーバーに ffmpeg が入っていません。サーバーのセットアップ（setup.sh）をやり直してください。",
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             val needToken = rec.any { vm.ipCamera(it.entity) == null } && !s.optBoolean("ha_token_set")
             if (needToken) {
-                Text("⚠ Home Assistant のカメラを記録するには、サーバーに Home Assistant の鍵（トークン）が必要です。", color = MaterialTheme.colorScheme.error,
+                Text("⚠️ Home Assistant のカメラを記録するには、サーバーに Home Assistant の鍵（トークン）が必要です。", color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { vm.registerServerToken() }) { Text("サーバーに鍵を登録") }
                 tokenMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -219,7 +219,7 @@ fun MotionDialog(vm: MainViewModel, entity: String, name: String, onDismiss: () 
                         val label = day?.let { "${it.monthValue}/${it.dayOfMonth}（${"月火水木金土日"[it.dayOfWeek.value - 1]}）の夜" } ?: n.optString("night")
                         Text(
                             "🌙 $label：寝た " + (n.optString("slept").takeIf { it.isNotBlank() && it != "null" } ?: "－") +
-                                "　☀ 起きた " + (n.optString("woke").takeIf { it.isNotBlank() && it != "null" } ?: "－"),
+                                "　☀️ 起きた " + (n.optString("woke").takeIf { it.isNotBlank() && it != "null" } ?: "－"),
                             style = MaterialTheme.typography.bodyLarge,
                         )
                     }

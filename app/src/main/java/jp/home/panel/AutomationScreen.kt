@@ -116,13 +116,13 @@ fun AutomationScreen(vm: MainViewModel, onClose: () -> Unit) {
         val haTz by vm.haTimeZone.collectAsState()
         LaunchedEffect(Unit) { vm.loadHaTimeZone() }
         haTz?.takeIf { it != "Asia/Tokyo" }?.let { tz ->
-            Text("⚠ Home Assistant の時間帯が「$tz」になっています。スケジュールの時刻がずれるので、Home Assistant の「設定 → システム → 一般」で時間帯を「Asia/Tokyo」にしてください。",
+            Text("⚠️ Home Assistant の時間帯が「$tz」になっています。スケジュールの時刻がずれるので、Home Assistant の「設定 → システム → 一般」で時間帯を「Asia/Tokyo」にしてください。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         if (!canEdit) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Text(
-                    "作成・編集には管理者の権限が必要です。⚙ 設定 → アカウント で「管理者ログインを追加」してください。オン/オフと今すぐ実行は、このままでも使えます。",
+                    "作成・編集には管理者の権限が必要です。⚙️ 設定 → アカウント で「管理者ログインを追加」してください。オン/オフと今すぐ実行は、このままでも使えます。",
                     modifier = Modifier.padding(12.dp),
                 )
             }
@@ -150,7 +150,7 @@ fun AutomationScreen(vm: MainViewModel, onClose: () -> Unit) {
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.fillMaxWidth().clickable {
                         when {
-                            !canEdit -> notice = "編集するには管理者ログインが必要です（⚙ 設定 → アカウント）"
+                            !canEdit -> notice = "編集するには管理者ログインが必要です（⚙️ 設定 → アカウント）"
                             !app -> notice = "「${a.name}」は Home Assistant で作られた自動化なので、Home Assistant の画面で編集してください"
                             rule == null -> notice = "「${a.name}」の設定を読み込めませんでした。Home Assistant の画面で確認してください"
                             else -> { notice = null; editing = rule }
@@ -309,7 +309,7 @@ private fun RuleEditor(vm: MainViewModel, initial: Rule, isNew: Boolean, onDone:
                         th.tempEntity?.let { id ->
                             FilterChip(t.entityId == id, {
                                 if (t.entityId != id) rule = rule.copy(trigger = t.copy(entityId = id, value = if (isHum) Math.round((th.temperature ?: 27.0) + 1.0).toDouble() else t.value))
-                            }, { Text("🌡 ${th.name}" + (th.temperature?.let { " ${fmt(Math.round(it * 10) / 10.0)}℃" } ?: "")) })
+                            }, { Text("🌡️ ${th.name}" + (th.temperature?.let { " ${fmt(Math.round(it * 10) / 10.0)}℃" } ?: "")) })
                         }
                         th.humEntity?.let { id ->
                             FilterChip(t.entityId == id, {
@@ -397,7 +397,7 @@ private fun RuleEditor(vm: MainViewModel, initial: Rule, isNew: Boolean, onDone:
             }) { Text("＋ 消費電力の条件") }
             OutlinedButton(onClick = { pick = PickFor.CONDITION }) { Text("＋ 機器の状態の条件") }
         }
-        if (noPower) Text("消費電力を測れる回路・コンセントが見つかりません。⚙ 設定 →「電気・お湯 → お湯と太陽光」の AiSEG2 で「回路の電力を Home Assistant に送る」をオンにするか、SwitchBot プラグミニなど消費電力のセンサー（W）がある機器を Home Assistant に取り込むと選べます。",
+        if (noPower) Text("消費電力を測れる回路・コンセントが見つかりません。⚙️ 設定 →「電気・お湯 → お湯と太陽光」の AiSEG2 で「回路の電力を Home Assistant に送る」をオンにするか、SwitchBot プラグミニなど消費電力のセンサー（W）がある機器を Home Assistant に取り込むと選べます。",
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
         // ---- 実行すること ----
@@ -629,7 +629,7 @@ private fun CondCard(c: Cond, thermos: List<Thermo>, powers: List<Entity>, state
                         thermos.forEach { th ->
                             th.tempEntity?.let { id ->
                                 FilterChip(c.entityId == id, { onChange(c.copy(entityId = id, value = if (isHum) Math.round(th.temperature ?: 20.0).toDouble() else c.value)) },
-                                    { Text("🌡 ${th.name}" + (th.temperature?.let { " ${fmt(Math.round(it * 10) / 10.0)}℃" } ?: "")) })
+                                    { Text("🌡️ ${th.name}" + (th.temperature?.let { " ${fmt(Math.round(it * 10) / 10.0)}℃" } ?: "")) })
                             }
                             th.humEntity?.let { id ->
                                 FilterChip(c.entityId == id, { onChange(c.copy(entityId = id, value = if (!isHum) (Math.round((th.humidity ?: 50.0) / 5) * 5).toDouble() else c.value)) },
