@@ -2039,6 +2039,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.elLinks = next
         elLinks.value = next
         mergeEntities()
+        elSharedChanged()
     }
 
     /** 対応付けの候補（同じ種類の Home Assistant の機器。名前が似ている順） */
@@ -2080,6 +2081,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.elLinks = next
         elLinks.value = next
         mergeEntities()
+        elSharedChanged()
         return n
     }
 
@@ -2192,11 +2194,92 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun saveElDevices() {
         prefs.elDevicesJson = echonet.toJson()
+        elSharedChanged()
+    }
+
+    // ---- 「機器を直接つなぐ」の設定を、家のすべての Android 版で同じにする（家のサーバーに置く） ----
+    // 変えたら3秒後に家のサーバーへ送る。ほかの端末は、家のサーバーの状態を読むたびに時刻を比べ、新しければ読み込んで合わせる。
+    // 同じ時に2台で変えたときは、あとから送ったほうに合わせる。「操作のしかた」（家の中・外出先）は端末ごと
+    private var elShareJob: Job? = null
+    private var elApplying = false
+    private var elPulling = false
+
+    private fun elSharedChanged() {
+        if (elApplying || shServer.value.isBlank()) return
+        elShareJob?.cancel()
+        elShareJob = viewModelScope.launch {
+            delay(3_000)
+            val at = System.currentTimeMillis() / 1000.0
+            val body = JSONObject().put("at", at).put("by", (android.os.Build.MODEL ?: "Android").take(40))
+                .put("enabled", elEnabled.value).put("manual_ips", JSONArray(elManualIps.value.sorted()))
+                .put("links", JSONObject().apply { elLinks.value.forEach { (k, v) -> put(k, v) } })
+                .put("devices", prefs.elDevicesJson ?: "")
+            try {
+                serverCall("/config", JSONObject().put("el_shared", body))
+                prefs.elSharedAt = (at * 1000).toLong()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                addLog("「機器を直接つなぐ」の設定を家のサーバーに送れませんでした：${e.message}")
+            }
+        }
+    }
+
+    /** 家のサーバーの共有の設定が新しければ読み込む。まだ誰も送っていなければ、この端末の設定を送る */
+    private fun maybePullElShared(remoteAt: Double) {
+        if (shServer.value.isBlank() || elPulling) return
+        if (remoteAt <= 0) {
+            if (prefs.elSharedAt == 0L && (elEnabled.value || elManualIps.value.isNotEmpty() || !prefs.elDevicesJson.isNullOrBlank())) {
+                prefs.elSharedAt = 1L
+                elSharedChanged()
+            }
+            return
+        }
+        if ((remoteAt * 1000).toLong() <= prefs.elSharedAt) return
+        elPulling = true
+        viewModelScope.launch {
+            try {
+                val j = serverCall("/el-shared", null)
+                if ((j.optDouble("at", 0.0) * 1000).toLong() > prefs.elSharedAt) applyElShared(j)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+            } finally {
+                elPulling = false
+            }
+        }
+    }
+
+    private fun applyElShared(j: JSONObject) {
+        elApplying = true
+        try {
+            val ipsA = j.optJSONArray("manual_ips")
+            val ips = (0 until (ipsA?.length() ?: 0)).map { ipsA!!.optString(it) }.toSet()
+            prefs.elManualIps = ips
+            elManualIps.value = ips
+            val lo = j.optJSONObject("links") ?: JSONObject()
+            val links = lo.keys().asSequence().associateWith { lo.optString(it) }
+            prefs.elLinks = links
+            elLinks.value = links
+            val dev = j.optString("devices")
+            if (dev.isNotBlank()) {
+                prefs.elDevicesJson = dev
+                runCatching { echonet.restore(EchonetClient.fromJson(dev)) }
+            }
+            val on = j.optBoolean("enabled")
+            if (on != elEnabled.value) setElEnabled(on) else mergeEntities()
+            if (on) viewModelScope.launch { runCatching { echonet.refreshAll() } }
+            prefs.elSharedAt = (j.optDouble("at", 0.0) * 1000).toLong()
+            addLog("「機器を直接つなぐ」の設定を、家のほかの端末（${j.optString("by")}）に合わせました")
+        } finally {
+            elApplying = false
+        }
     }
 
     fun setElEnabled(on: Boolean) {
         prefs.elEnabled = on
         elEnabled.value = on
+        elSharedChanged()
         if (on) {
             startEchonet()
             if (elDevices.value.isEmpty()) discoverEchonet()
@@ -2234,6 +2317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val next = elManualIps.value + v
         prefs.elManualIps = next
         elManualIps.value = next
+        elSharedChanged()
         discoverEchonet()
         return null
     }
@@ -2259,6 +2343,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val next = elManualIps.value - ip
         prefs.elManualIps = next
         elManualIps.value = next
+        elSharedChanged()
     }
 
     fun renameEl(key: String, name: String) {
@@ -3243,6 +3328,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         serverHeatTemp.value = j.optJSONObject("heat_temp")
         serverBath.value = j.optJSONObject("bath")
         serverAisegHa.value = j.optJSONObject("aiseg_ha")
+        maybePullElShared(conf.optDouble("el_shared_at", 0.0))
         awayUntil.value = (j.optDouble("away_until", 0.0) * 1000).toLong()
         awayPhase.value = j.optString("away").takeIf { it.isNotBlank() && it != "null" }
         awayReheatHours.value = conf.optDouble("away_reheat_hours", 6.0)

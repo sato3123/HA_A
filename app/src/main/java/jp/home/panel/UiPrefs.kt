@@ -10,7 +10,7 @@ class UiPrefs(context: Context) {
     /** このタブレットの設定が書き込まれたら知らせる（画面の「保存しました」の表示用） */
     fun onSaved(cb: () -> Unit) {
         // 画面の裏で自動で書き換わるもの（記録・見つけた機器など）は、保存の知らせに数えない
-        val background = setOf("sh_log", "sh_plan", "sh_tank_by_us", "sh_shift_unsup", "el_devices", "cam_server", "room_filter", "timers", "help_shown")
+        val background = setOf("sh_log", "sh_plan", "sh_tank_by_us", "sh_shift_unsup", "el_devices", "cam_server", "room_filter", "timers", "help_shown", "el_shared_at")
         listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, k -> if (k !in background) cb() }
         p.registerOnSharedPreferenceChangeListener(listener)
     }
@@ -177,6 +177,10 @@ class UiPrefs(context: Context) {
     var elLinks: Map<String, String>
         get() = readMap("el_links")
         set(v) = writeMap("el_links", v)
+    /** 「機器を直接つなぐ」の設定を、家のサーバーの共有の設定に合わせた時刻（ミリ秒） */
+    var elSharedAt: Long
+        get() = p.getLong("el_shared_at", 0L)
+        set(v) = p.edit().putLong("el_shared_at", v).apply()
     /** 操作の経路：auto（家の中は ECHONET Lite、外出先は Home Assistant）/ ha / echonet */
     var ctlMode: String
         get() = p.getString("ctl_mode", "auto") ?: "auto"

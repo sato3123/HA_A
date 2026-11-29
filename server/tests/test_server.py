@@ -612,6 +612,10 @@ CONFIG_SAMPLES = {
     "groups": ([{"id": "g1", "name": "おやすみ", "icon": "🌙", "action": "off", "entities": ["light.a"]}],),
     "run_alerts": ([{"entity": "climate.living", "name": "リビング エアコン", "hours": 3}],
                    [{"entity": "climate.living", "name": "リビング エアコン", "hours": 3.0}]),
+    "el_shared": ({"at": 1764370000.5, "by": "リビングのタブレット", "enabled": True, "manual_ips": ["192.168.1.12"],
+                   "links": {"climate.el_192_168_1_12_013001": "climate.bedroom"}, "devices": "[]"},
+                  {"at": 1764370000.5, "by": "リビングのタブレット", "enabled": True, "manual_ips": ["192.168.1.12"],
+                   "links": {"climate.el_192_168_1_12_013001": "climate.bedroom"}, "devices": "[]"}),
     "precond_rules": ([{"id": "p1", "entity": "climate.living", "time": "18:00", "temp": 26, "mode": "cool", "days": [0, 1, 2, 3, 4],
                         "early_min": 120, "adjust": 1, "power_kw": 0.9, "enabled": True}],
                       [{"id": "p1", "entity": "climate.living", "name": "", "enabled": True, "mode": "cool", "time": "18:00", "temp": 26.0,
@@ -680,6 +684,11 @@ class TestConfigSave(unittest.TestCase):
             if k in secret:
                 if not c.get(k + "_set") or k in c:
                     failed.append(f"{k}: 秘密の項目の扱いが違います")
+            elif k == "el_shared":
+                # 大きいので /status には時刻だけ。中身は /el-shared で読む
+                code, es = self.req("GET", "/el-shared")
+                if c.get("el_shared_at") != want["at"] or es != want:
+                    failed.append(f"{k}: 読み直すと {es!r}")
             elif c.get(k) != want:
                 failed.append(f"{k}: 読み直すと {c.get(k)!r}（送ったのは {send!r}）")
             # ファイルにも書かれている（再起動しても残る）

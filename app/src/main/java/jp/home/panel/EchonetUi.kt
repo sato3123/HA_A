@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -60,6 +63,12 @@ fun EchonetSettings(vm: MainViewModel) {
             sub = "家の Wi-Fi の中で、エアコン・照明・電動カーテン・シャッター・換気扇などの ECHONET Lite 対応機器を探して、" +
                 "Home Assistant を通さずに操作します。Home Assistant が止まっていても使えます。",
         ) { vm.setElEnabled(it) }
+        val srv by vm.shServer.collectAsState()
+        HelpText(
+            if (srv.isNotBlank()) "この画面の設定（オン・オフ、見つけた機器と名前、IP アドレス、Home Assistant との連携）は家のサーバーに置き、家のすべての Android 版で同じになります（ほかの端末には1分ほどで届きます）。「操作のしかた」だけは端末ごとです。"
+            else "家のサーバーを登録すると、この画面の設定が家のすべての Android 版で同じになります。",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         if (enabled) {
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -90,6 +99,7 @@ fun EchonetSettings(vm: MainViewModel) {
                 Text("見つかった機器（${devices.size}）", style = MaterialTheme.typography.labelLarge)
                 devices.forEach { d ->
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column {
                         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             DeviceIcon(d.toEntity(), 36.dp)
                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
@@ -116,11 +126,23 @@ fun EchonetSettings(vm: MainViewModel) {
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
+                            // その場でオン・オフ（操作できる機器だけ）
+                            val ent = d.toEntity()
+                            if (d.online && d.cls.kind != ElKind.READONLY && ent.domain in setOf("climate", "light", "switch", "fan")) {
+                                Switch(checked = ent.isOn, onCheckedChange = { vm.call(ent, if (it) "turn_on" else "turn_off") },
+                                    modifier = Modifier.semantics { contentDescription = "${d.name} の電源" })
+                            } else if (d.online && ent.domain == "cover") {
+                                TextButton(onClick = { vm.call(ent, "open_cover") }) { Text("開") }
+                                TextButton(onClick = { vm.call(ent, "close_cover") }) { Text("閉") }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(start = 52.dp, end = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (d.haDomain in SUPPORTED_DOMAINS) {
                                 TextButton(onClick = { linking = d }) { Text(if (links.containsKey(d.entityId)) "🔗 連携中" else "🔗 連携") }
                             }
                             TextButton(onClick = { rename = d }) { Text("名前") }
                             TextButton(onClick = { vm.removeEl(d.key) }) { Text("削除") }
+                        }
                         }
                     }
                 }

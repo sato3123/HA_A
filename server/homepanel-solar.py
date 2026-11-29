@@ -91,6 +91,9 @@ DEFAULT_CONF = {
     "el_rescue": True, "el_rescue_min": 3, "el_rescue_ips": [],
     # Android 版が知っている ECHONET Lite のエアコンの IP（アプリが自動で送る）
     "el_known_ips": [],
+    # 「機器を直接つなぐ」（ECHONET Lite）の設定を、家のすべての Android 版で同じにするための置き場所：
+    # {at, by, enabled, manual_ips, links, devices}（devices はアプリが保存している機器の一覧。大きいので /status には入れない）
+    "el_shared": {},
     "ha_url": "http://192.168.1.45:8123", "ha_token": "",   # エアコンの自動温度調整で使う Home Assistant
     "climate_enabled": False,               # 自動温度調整の全体のオン/オフ
     "climate_rules": [],                    # [{entity, enabled, min, max, source, cool, heat, off}]
@@ -4660,7 +4663,8 @@ def live_state():
 
 def public_state():
     with lock:
-        c = {k: v for k, v in conf.items() if k not in SECRET_CONF}
+        c = {k: v for k, v in conf.items() if k not in SECRET_CONF and k != "el_shared"}
+        c["el_shared_at"] = (conf.get("el_shared") or {}).get("at") or 0
         c["aiseg_password_set"] = bool(conf.get("aiseg_password"))
         c["ha_token_set"] = bool(conf.get("ha_token"))
         hot = [p for p in energy.get("hot", []) if p[0] > time.time() - 86400]
@@ -4874,6 +4878,8 @@ class Api(BaseHTTPRequestHandler):
             return self._ok({"services": ha_notify_services()})
         if p == "/tariffs":
             return self._ok(tariff_list())
+        if p == "/el-shared":
+            return self._ok(conf.get("el_shared") or {})
         if p == "/cost-months":
             return self._ok(cost_months())
         if p == "/precond":
@@ -4929,6 +4935,17 @@ class Api(BaseHTTPRequestHandler):
                     if not isinstance(ed, list) or len(ed) > 100 or not all(isinstance(x, dict) and is_el_entity(x.get("id")) for x in ed):
                         return self._ok({"error": "ECHONET Lite の機器の一覧が正しくありません"}, 400)
                     b["el_devices"] = [{"id": x["id"], "name": str(x.get("name") or "")[:40], "room": str(x.get("room") or "")[:20]} for x in ed]
+                if "el_shared" in b:
+                    v = b["el_shared"]
+                    ok = isinstance(v, dict) and len(json.dumps(v)) <= 512 * 1024 and isinstance(v.get("at"), (int, float)) \
+                        and isinstance(v.get("links", {}), dict) and isinstance(v.get("manual_ips", []), list) \
+                        and all(re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", str(x)) for x in v.get("manual_ips", [])) \
+                        and isinstance(v.get("devices", ""), str)
+                    if not ok:
+                        return self._ok({"error": "「機器を直接つなぐ」の設定が正しくありません"}, 400)
+                    b["el_shared"] = {"at": float(v["at"]), "by": str(v.get("by") or "")[:40], "enabled": bool(v.get("enabled")),
+                                      "manual_ips": [str(x) for x in v.get("manual_ips", [])][:50],
+                                      "links": {str(k): str(x) for k, x in v.get("links", {}).items()}, "devices": v.get("devices", "")}
                 for k_ in ("el_rescue_ips", "el_known_ips"):
                     if k_ not in b:
                         continue
