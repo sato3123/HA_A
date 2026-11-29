@@ -365,6 +365,9 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
             item { ElRescueCard(vm) }
         }
 
+        if (page == "family") {
+            item { FamilyInviteSection(vm) }
+        }
         if (page == "connection") {
             // ---- ホームパネルのサーバー ----
             item { SectionTitle("ホームパネルのサーバー（Proxmox のコンテナ）") }
@@ -695,6 +698,7 @@ val SETTINGS_MENU = listOf(
     MenuItem("connection", "🌐", "接続", "サーバーの IP・外出先", "つなぐ", "Proxmox コンテナ アドレス Home Assistant Cloud リモート"),
     MenuItem("echonet", "📡", "機器を直接つなぐ", "ECHONET Lite", "つなぐ", "エアコン エコキュート IP 共有"),
     MenuItem("cameras", "📷", "カメラ", "登録・記録と分析", "つなぐ", "録画 動き"),
+    MenuItem("family", "👪", "家族に配る", "招待コード・QR でアプリを入れる", "その他", "インストール 配布 共有 端末 追加 iPad"),
     MenuItem("account", "👤", "アカウント", "管理者ログイン・ログアウト", "その他", "トークン ユーザー"),
     MenuItem("oplog", "📜", "操作の記録", "だれが・いつ・何を", "その他", "ログ 履歴"),
     MenuItem("system", "⚙", "アプリの更新・設定の保存", "更新・書き出し・読み込み", "その他", "バージョン バックアップ"),

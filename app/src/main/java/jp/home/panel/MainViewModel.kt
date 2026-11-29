@@ -3096,13 +3096,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (r.code in 300..399) throw HaException("サーバーが古い版です。コンテナでセットアップ（setup.sh）を新しい版でやり直してください")
             if (r.code == 404) throw HaException("サーバーにこの機能のサービスがありません（サーバーのセットアップ setup.sh をやり直してください）")
             if (r.code == 502) throw HaException("サーバーのサービスが止まっています（コンテナで systemctl status $service を確認してください）")
-            if (r.code == 403) throw HaException("サーバーは家の中からだけ使えます")
+            if (r.code == 403) throw HaException(runCatching { JSONObject(r.body?.string().orEmpty()).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() } ?: "サーバーは家の中からだけ使えます")
             if (r.code == 401) throw HaException("サーバーに Home Assistant のログインを確かめてもらえませんでした（Home Assistant につながってから、もう一度試してください）")
             if (r.code == 400) throw HaException(runCatching { JSONObject(r.body?.string().orEmpty()).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() } ?: "サーバーでエラーになりました (HTTP 400)")
             if (!r.isSuccessful) throw HaException("サーバーでエラーになりました (HTTP ${r.code})")
             JSONObject(r.body?.string().orEmpty())
         }
     }
+
+    /** 管理者が要るサーバーの操作（管理者ログインがあればそれで、なければふだんのログインで） */
+    private suspend fun serverAdminCall(path: String, body: JSONObject): JSONObject {
+        val r = route.value ?: throw HaException("接続していません")
+        val token = try { editorToken(r.base) } catch (e: CancellationException) { throw e } catch (e: HaException) { throw e } catch (e: Exception) { serverAuthToken() }
+        return serverCallAtWith("/solar-api", "homepanel-solar", path, body, token)
+    }
+
+    /** 家族に配る招待コード：作る（コードはこのときだけ返る）・一覧・取り消し */
+    suspend fun inviteCreate(hours: Int, uses: Int, label: String): JSONObject =
+        serverAdminCall("/invite", JSONObject().put("hours", hours).put("uses", uses).put("label", label))
+    suspend fun inviteList(): JSONObject = serverAdminCall("/invite/list", JSONObject())
+    suspend fun inviteRevoke(id: String): JSONObject = serverAdminCall("/invite/revoke", JSONObject().put("id", id))
 
     /** サーバーの画像（カメラの記録など）を読む */
     suspend fun serverBytes(path: String): ByteArray {

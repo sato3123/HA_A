@@ -16,7 +16,7 @@ set -euo pipefail
 
 # セットアップの版。Caddy・サービス・コマンドなど、セットアップで入れるものを変えたら1つ上げる。
 # 自動更新（homepanel-update）が、新しい版の setup.sh を見つけると、自分でこのセットアップを実行し直す
-SETUP_VERSION=6
+SETUP_VERSION=7
 # セットアップが2つ同時に動かないようにする（自動の更新も、セットアップの最中はやり直しを始めない）
 exec 8>/run/homepanel-setup.lock
 flock -w 1800 8 || { echo "ほかのセットアップが終わりません"; exit 1; }
@@ -464,6 +464,12 @@ http://$SELF_IP {
 		respond @other 404
 		header Cache-Control "no-cache"
 		file_server
+	}
+	# 家族にアプリを配るページ（招待コードで確かめる。家の中だけ）
+	handle /install* {
+		@outside not remote_ip private_ranges
+		respond @outside 403
+		reverse_proxy 127.0.0.1:8098
 	}
 	handle /ca.crt {
 		root * $CA_DIR

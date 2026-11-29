@@ -81,6 +81,8 @@ dependencies {
     implementation("io.getstream:stream-webrtc-android:1.1.3")
     // スクリーンセーバーの写真表示
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // 家族に配る招待の QR コード
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     // 単体テストで org.json を本物で動かす（Android の org.json は単体テストでは中身が無いため）
     testImplementation("org.json:json:20240303")

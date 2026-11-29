@@ -416,6 +416,94 @@ class TestSelfSuff(SolarTestBase):
             m["conf"]["hot_auto"] = keep
 
 
+class TestInvites(SolarTestBase):
+    def test_create_check_consume_revoke(self):
+        m = self.m
+        m["invites"]["list"] = []; m["invite_fail"].clear()
+        code, inv = m["create_invite"](24, 2, "母のタブレット", now=1000.0)
+        self.assertEqual(len(code), 8)
+        self.assertTrue(all(ch in m["INVITE_ALPHA"] for ch in code))
+        self.assertNotIn(code, json.dumps(m["invites"]), "コードそのものは残さない")
+        pub = m["invite_public"](1000.0)
+        self.assertEqual((pub[0]["status"], pub[0]["label"]), ("active", "母のタブレット"))
+        self.assertNotIn("hash", pub[0])
+        # 小文字・ハイフン・空白でもよい
+        loose = code[:4].lower() + "-" + code[4:] + " "
+        ok, err = m["check_invite"](loose, "192.168.1.70", now=1001.0)
+        self.assertIsNone(err)
+        self.assertEqual(ok["uses_left"], 2, "確かめるだけでは回数を使わない")
+        m["check_invite"](code, "192.168.1.70", consume=True, now=1002.0)
+        m["check_invite"](code, "192.168.1.70", consume=True, now=1003.0)
+        self.assertIn("使い切りました", m["check_invite"](code, "192.168.1.70", now=1004.0)[1])
+        # 期限
+        c2, inv2 = m["create_invite"](1, 1, now=1000.0)
+        self.assertIn("期限", m["check_invite"](c2, "192.168.1.71", now=1000.0 + 3601)[1])
+        # 取り消し
+        c3, inv3 = m["create_invite"](24, 1, now=1000.0)
+        self.assertTrue(m["revoke_invite"](inv3["id"]))
+        self.assertIn("取り消され", m["check_invite"](c3, "192.168.1.72", now=1005.0)[1])
+        # 間違いが続くと止める（正しいコードでも）
+        c4, _ = m["create_invite"](24, 5, now=1000.0)
+        for _ in range(8):
+            self.assertIn("ちがいます", m["check_invite"]("WRONG234", "192.168.1.73", now=1010.0)[1])
+        self.assertIn("15分", m["check_invite"](c4, "192.168.1.73", now=1011.0)[1])
+        self.assertIsNone(m["check_invite"](c4, "192.168.1.73", now=1010.0 + 901)[1])
+        for bad in ((0, 1), (24 * 8, 1), (24, 0), (24, 11), ("x", 1), (True, 1)):
+            with self.assertRaises(ValueError):
+                m["create_invite"](*bad)
+        self.assertTrue(m["needs_admin"]("/invite", {}))
+        self.assertTrue(m["needs_admin"]("/invite/revoke", {}))
+        m["invites"]["list"] = []
+
+    def test_install_page_escapes_and_is_local_only(self):
+        m = self.m
+        m["invites"]["list"] = []; m["invite_fail"].clear()
+        code, _ = m["create_invite"](24, 1)
+
+        class H:
+            def __init__(self, path, ip="127.0.0.1", fwd="192.168.1.80"):
+                self.path = path; self.client_address = (ip, 1)
+                self.headers = {"X-Forwarded-For": fwd, "Host": "192.168.1.46"}
+                self.out = []; self.code = None; self.sent = {}
+
+                class W:
+                    def write(w, d): self.out.append(d)
+                self.wfile = W()
+
+            def send_response(self, c): self.code = c
+            def send_header(self, k, v): self.sent[k] = v
+            def end_headers(self): pass
+            def _ok(self, body, code=200): self.code = code; self.out.append(json.dumps(body).encode())
+        h = H("/install?c=%3Cscript%3E")
+        self.assertTrue(m["serve_install"](h, "/install"))
+        page = b"".join(h.out).decode()
+        self.assertNotIn("<script>", page)
+        self.assertIn("ちがいます", page)
+        h = H("/install?c=" + code)
+        m["serve_install"](h, "/install")
+        self.assertIn("ダウンロード", b"".join(h.out).decode())
+        # 家の外から（転送元が外の IP）は断る
+        h = H("/install?c=" + code, fwd="8.8.8.8")
+        m["serve_install"](h, "/install")
+        self.assertEqual(h.code, 403)
+        # APK を渡すと回数を使う
+        apk = os.path.join(self.dir, "HomePanel.apk")
+        with open(apk, "wb") as fp:
+            fp.write(b"PK-apk")
+        keep = m["APK_PATH"]; m["APK_PATH"] = apk
+        try:
+            h = H("/install/apk?c=" + code)
+            m["serve_install"](h, "/install/apk")
+            self.assertEqual((h.code, b"".join(h.out)), (200, b"PK-apk"))
+            h = H("/install/apk?c=" + code)
+            m["serve_install"](h, "/install/apk")
+            self.assertEqual(h.code, 403)
+        finally:
+            m["APK_PATH"] = keep
+            m["invites"]["list"] = []
+        self.assertFalse(m["serve_install"](H("/status"), "/status"))
+
+
 class TestBathButton(SolarTestBase):
     def test_start_stop_and_unsupported(self):
         m = self.m

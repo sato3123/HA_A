@@ -13,7 +13,10 @@
 
 標準ライブラリだけで動く。設定：/var/lib/homepanel-solar/config.json　状態：/var/lib/homepanel-solar/state.json
 """
+import hashlib
+import html
 import ipaddress
+import secrets
 import re
 import json
 import os
@@ -4918,7 +4921,207 @@ class BodyError(Exception):
 # 変えるのに Home Assistant の管理者の権限が要る設定（接続先・パスワード・鍵・操作する機器のアドレス）
 ADMIN_KEYS = {"eco_ip", "eco_eoj", "meter_ip", "meter_eoj", "aiseg_url", "aiseg_user", "aiseg_password", "ha_url", "ha_token", "power_devices"}
 # 管理者だけが使える窓口（AiSEG2・機器の調べ物）
-ADMIN_PATHS = {"/aiseg-test", "/aiseg-circuits", "/aiseg-probe", "/aiseg-flow-probe", "/aiseg-raw", "/discover", "/diagnose"}
+ADMIN_PATHS = {"/aiseg-test", "/aiseg-circuits", "/aiseg-probe", "/aiseg-flow-probe", "/aiseg-raw", "/discover", "/diagnose",
+               "/invite", "/invite/list", "/invite/revoke"}
+
+
+# ================= 家族にアプリを配る（招待コード） =================
+# 管理者がアプリで招待コードを作る → 家族が家の Wi-Fi で http://このサーバー/install を開き、コードを入れて Android 版を入れる。
+# コードはそのときだけ見せ、サーバーには SHA-256 だけを残す。期限と回数つき。間違いが続く端末は15分止める。
+INVITES_PATH = os.path.join(DIR, "invites.json")
+APK_PATH = os.environ.get("HOMEPANEL_APK", "/srv/homepanel-android/HomePanel.apk")
+APK_INFO_PATH = os.path.join(os.path.dirname(APK_PATH), "latest.json")
+INVITE_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 見まちがえやすい 0/O・1/I は使わない
+invites = {"list": []}
+invite_fail = {}   # IP → [失敗の時刻]
+
+
+def load_invites():
+    try:
+        with open(INVITES_PATH) as fp:
+            d = json.load(fp)
+        if isinstance(d, dict) and isinstance(d.get("list"), list):
+            invites["list"] = d["list"]
+    except (OSError, ValueError):
+        pass
+
+
+def _code_hash(code):
+    return hashlib.sha256(("homepanel-invite:" + code).encode()).hexdigest()
+
+
+def norm_code(code):
+    return re.sub(r"[\s\-]", "", str(code or "")).upper()[:32]
+
+
+def create_invite(hours=24, uses=3, label="", by="", now=None):
+    now = now or time.time()
+    hours = int(hours) if isinstance(hours, (int, float)) and not isinstance(hours, bool) else 0
+    uses = int(uses) if isinstance(uses, (int, float)) and not isinstance(uses, bool) else 0
+    if not 1 <= hours <= 24 * 7:
+        raise ValueError("有効な時間は 1時間〜7日 で選んでください")
+    if not 1 <= uses <= 10:
+        raise ValueError("使える回数は 1〜10回 で選んでください")
+    label = re.sub(r"[\x00-\x1f]", "", str(label or ""))[:30]
+    code = "".join(secrets.choice(INVITE_ALPHA) for _ in range(8))
+    inv = {"id": secrets.token_hex(4), "hash": _code_hash(code), "label": label, "by": str(by)[:40],
+           "created": int(now), "expires": int(now + hours * 3600), "uses_left": uses, "uses": uses, "used": []}
+    with lock:
+        lst = [x for x in invites["list"] if x.get("expires", 0) > now - 30 * 86400][-49:]
+        lst.append(inv)
+        invites["list"] = lst
+        save_json(INVITES_PATH, invites)
+    return code, inv
+
+
+def invite_public(now=None):
+    now = now or time.time()
+    out = []
+    with lock:
+        for x in reversed(invites["list"]):
+            st = "revoked" if x.get("revoked") else "expired" if x["expires"] <= now else "used_up" if x["uses_left"] <= 0 else "active"
+            out.append({k: x.get(k) for k in ("id", "label", "by", "created", "expires", "uses_left", "uses", "used")} | {"status": st})
+    return out
+
+
+def revoke_invite(iid):
+    with lock:
+        for x in invites["list"]:
+            if x.get("id") == iid:
+                x["revoked"] = int(time.time())
+                save_json(INVITES_PATH, invites)
+                return True
+    return False
+
+
+def check_invite(code, ip, consume=False, ua="", now=None):
+    """コードが使えれば招待の dict、使えなければ (None, 理由)。consume なら回数を1つ使う"""
+    now = now or time.time()
+    fails = [t for t in invite_fail.get(ip, []) if now - t < 900]
+    invite_fail[ip] = fails
+    if len(fails) >= 8:
+        return None, "コードの間違いが続いたため、15分たってからもう一度試してください"
+    code = norm_code(code)
+    h = _code_hash(code) if code else ""
+    with lock:
+        inv = next((x for x in invites["list"] if code and secrets.compare_digest(x.get("hash", ""), h)), None)
+        if not inv:
+            fails.append(now)
+            return None, "コードがちがいます（大文字・小文字は区別しません）"
+        if inv.get("revoked"):
+            return None, "このコードは取り消されています。家の管理者に新しいコードをもらってください"
+        if inv["expires"] <= now:
+            return None, "このコードは期限が切れています。家の管理者に新しいコードをもらってください"
+        if inv["uses_left"] <= 0:
+            return None, "このコードはもう使い切りました。家の管理者に新しいコードをもらってください"
+        if consume:
+            inv["uses_left"] -= 1
+            inv["used"] = (inv.get("used") or [])[-9:] + [{"at": int(now), "ip": ip, "ua": str(ua)[:80]}]
+            save_json(INVITES_PATH, invites)
+        return dict(inv), None
+
+
+def _install_page(host, code="", err=None, ok=False):
+    e = html.escape
+    try:
+        with open(APK_INFO_PATH) as fp:
+            info = json.load(fp)
+    except (OSError, ValueError):
+        info = {}
+    ha = str(conf.get("ha_url") or "").rstrip("/")
+    q = urllib.parse.quote(code)
+    host = e(host)
+    body = f"""<h1>🏠 ホームパネルを入れる</h1>
+<p>家の Wi-Fi につないだ端末で開いてください。家の外からは使えません。</p>"""
+    if not ok:
+        body += f"""<form method="get" action="">
+<label>家の管理者にもらった招待コード<br><input name="c" value="{e(code)}" autocomplete="off" autocapitalize="characters" inputmode="text" maxlength="12" required autofocus></label>
+<button type="submit">次へ</button></form>""" + (f'<p class="err">{e(err)}</p>' if err else "")
+    else:
+        ver = e(str(info.get("tag") or ""))
+        body += f"""<p class="ok">✓ コードを確かめました</p>
+<h2>Android（Fire タブレット・スマートフォン）</h2>
+<ol>
+<li><a class="btn" href="install/apk?c={q}">アプリをダウンロード{(" " + ver) if ver else ""}</a><br><small>このボタンを押すと、コードの回数を1回使います</small></li>
+<li>ダウンロードしたファイルを開き「インストール」。初めてのときは「提供元不明のアプリ」（この提供元を許可）をオンにして戻ります。</li>
+<li>アプリを開き、Home Assistant のアドレス <b>{e(ha) if ha else "（家の管理者に聞いてください）"}</b> と、自分の Home Assistant のユーザー名・パスワードでログインします。</li>
+<li>このあとの更新は、アプリの「更新する」ボタンで自動です。</li>
+</ol>
+<h2>iPad・iPhone</h2>
+<ol>
+<li>Safari で <a href="http://{host}/ca.crt">証明書</a> を開き「許可」→「設定」アプリでプロファイルをインストール →「一般 → 情報 → 証明書信頼設定」でオン。</li>
+<li>Safari で <a href="https://{host}/">https://{host}/</a> を開き、Home Assistant でログイン。</li>
+<li>共有ボタン →「ホーム画面に追加」。</li>
+</ol>
+<p><small>ログインには、家の管理者が Home Assistant で作った、その人のユーザーを使います（パスワードはアプリに保存しません）。</small></p>"""
+    return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>ホームパネルを入れる</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:16px;line-height:1.6;background:#fafafa;color:#222}}
+@media (prefers-color-scheme:dark){{body{{background:#121212;color:#eee}}a{{color:#8ab4f8}}}}
+input{{font-size:22px;letter-spacing:3px;padding:10px;width:100%;max-width:280px;box-sizing:border-box;text-transform:uppercase}}
+button,.btn{{display:inline-block;font-size:18px;padding:12px 20px;margin-top:10px;border-radius:10px;border:0;background:#1976d2;color:#fff;text-decoration:none}}
+.err{{color:#e53935}}.ok{{color:#43a047;font-weight:bold}}li{{margin:8px 0}}</style></head><body>{body}</body></html>"""
+
+
+def client_ip_of(h):
+    ip = h.client_address[0]
+    if ip in ("127.0.0.1", "::1"):
+        f = (h.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+        if f:
+            ip = f
+    return ip
+
+
+def serve_install(h, p):
+    """招待コードで Android 版を配るページ（ログインなし。家の中のネットワークからだけ）。扱えば True"""
+    if p not in ("/install", "/install/apk"):
+        return False
+    ip = client_ip_of(h)
+    try:
+        if not ipaddress.ip_address(ip).is_private:
+            h._ok({"error": "家の中のネットワークからだけ使えます"}, 403)
+            return True
+    except ValueError:
+        h._ok({"error": "家の中のネットワークからだけ使えます"}, 403)
+        return True
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(h.path).query)
+    code = (q.get("c") or [""])[0]
+    host = h.headers.get("X-Forwarded-Host") or h.headers.get("Host") or ""
+    host = host if re.fullmatch(r"[A-Za-z0-9.\-]+(:\d+)?", host) else "192.168.1.46"
+    if p == "/install":
+        inv, err = check_invite(code, ip) if code else (None, None)
+        data = _install_page(host, norm_code(code), err, ok=inv is not None).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html; charset=utf-8")
+        h.send_header("Cache-Control", "no-store")
+        h.send_header("Referrer-Policy", "no-referrer")
+        h.send_header("X-Content-Type-Options", "nosniff")
+        h.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        h.end_headers()
+        h.wfile.write(data)
+        return True
+    if not os.path.exists(APK_PATH):
+        h._ok({"error": "サーバーにまだ Android 版がありません（数分たってからもう一度）"}, 503)
+        return True
+    inv, err = check_invite(code, ip, consume=True, ua=h.headers.get("User-Agent", ""))
+    if not inv:
+        h._ok({"error": err}, 403)
+        return True
+    log(f"招待コード（{inv.get('label') or inv['id']}）で Android 版をダウンロードしました（{ip}）")
+    size = os.path.getsize(APK_PATH)
+    h.send_response(200)
+    h.send_header("Content-Type", "application/vnd.android.package-archive")
+    h.send_header("Content-Disposition", 'attachment; filename="HomePanel.apk"')
+    h.send_header("Content-Length", str(size))
+    h.send_header("Cache-Control", "no-store")
+    h.end_headers()
+    with open(APK_PATH, "rb") as fp:
+        while True:
+            chunk = fp.read(65536)
+            if not chunk:
+                break
+            h.wfile.write(chunk)
+    return True
 
 
 def needs_admin(p, b):
@@ -4976,6 +5179,9 @@ class Api(BaseHTTPRequestHandler):
         return urllib.parse.urlparse(self.path).path.replace("/solar-api", "", 1).rstrip("/") or "/"
 
     def do_GET(self):
+        # 家族にアプリを配るページ（招待コードで確かめる。ログインなし）
+        if serve_install(self, self._path()):
+            return
         if not request_authorized(self):
             return self._ok({"error": "Home Assistant にログインしているアプリ・画面からだけ使えます"}, 401)
         p = self._path()
@@ -5230,6 +5436,20 @@ class Api(BaseHTTPRequestHandler):
             t.join(20)
             update_months()
             return self._ok(cost_months())
+        if p == "/invite":
+            try:
+                code, inv = create_invite(b.get("hours", 24), b.get("uses", 3), b.get("label", ""), by=self.headers.get("User-Agent", "")[:40])
+            except ValueError as e:
+                return self._ok({"error": str(e)}, 400)
+            log(f"家族に配る招待コードを作りました（{inv['label'] or inv['id']}・{(inv['expires'] - inv['created']) // 3600}時間・{inv['uses']}回）")
+            return self._ok({"code": code, "id": inv["id"], "expires": inv["expires"], "uses": inv["uses"], "list": invite_public()})
+        if p == "/invite/list":
+            return self._ok({"list": invite_public()})
+        if p == "/invite/revoke":
+            if not revoke_invite(str(b.get("id") or "")):
+                return self._ok({"error": "その招待コードは見つかりません"}, 400)
+            log("招待コードを取り消しました")
+            return self._ok({"list": invite_public()})
         if p == "/el-rescue/now":
             # 「名乗って」を今すぐ頼む（読み取りだけ。運転・温度は変えない）
             sent = el_rescue_tick(force=True)
@@ -5358,6 +5578,7 @@ class Api(BaseHTTPRequestHandler):
 
 
 def main():
+    load_invites()
     global el
     os.makedirs(DIR, exist_ok=True)
     local_token()  # このサーバーの中での作業用のトークンを、先に作っておく（homepanel-api が読む）
