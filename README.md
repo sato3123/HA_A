@@ -169,6 +169,10 @@ APK そのものも配らないようにするには、次の順にします。
 
 ## 3. Fire HD 8 へのインストール
 
+**使える端末**：Android 5.1 以上（Fire OS 5 以上）。Fire HD 8 第7世代（SX034QT・Fire OS 5）、第8世代（Fire OS 6）、第10世代（Fire OS 7）、第12世代（Fire OS 8）など。自動テストは Android 9 のスマートフォン・タブレットと、Android 5.1 の 1280×800 のタブレット（SX034QT と同じ画面）で毎回起動を確かめる。
+- Fire OS 5 では、ログイン情報は端末の鍵（AndroidKeyStore の RSA で包んだ AES-GCM）で暗号化して保存。Let's Encrypt の大もとの証明書（ISRG Root X1・X2）をアプリに入れて、外出先（Home Assistant Cloud）にもつながるようにした。端末に無い絵文字はアプリに入れた絵文字のフォントで表示。
+- 古い端末はメモリが少ない（1.5GB）ので、カメラのライブ映像をいくつも出すと重くなることがある。
+
 **APK の入手**：リポジトリの「Releases」から最新の `HomePanel-1.0.xx.apk` をダウンロードします（非公開にしたあとは、GitHub にログインしてから）。
 
 **初回のインストール**
