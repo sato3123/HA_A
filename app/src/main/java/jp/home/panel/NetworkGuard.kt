@@ -26,14 +26,29 @@ class BlockedException(message: String) : Exception(message)
  */
 object NetworkGuard {
 
+    /** いまのネットワーク：つながっているか・VPN か・家の LAN（Wi-Fi・有線）か。Android 5.1 では古い読み方 */
+    private data class Net(val connected: Boolean, val vpn: Boolean, val lan: Boolean)
+
+    @Suppress("DEPRECATION")
+    private fun net(context: Context): Net {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return Net(false, false, false)
+            val vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            return Net(true, vpn, !vpn && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))
+        }
+        val ni = cm.activeNetworkInfo ?: return Net(false, false, false)
+        if (!ni.isConnected) return Net(false, false, false)
+        val vpn = ni.type == ConnectivityManager.TYPE_VPN
+        return Net(true, vpn, !vpn && (ni.type == ConnectivityManager.TYPE_WIFI || ni.type == ConnectivityManager.TYPE_ETHERNET))
+    }
+
     suspend fun chooseRoute(context: Context, localBase: String, remoteBase: String?): Route =
         withContext(Dispatchers.IO) {
-            val cm = context.getSystemService(ConnectivityManager::class.java)
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-                ?: throw BlockedException("ネットワークに接続されていません")
-            val vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-            val lan = !vpn && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+            val n = net(context)
+            if (!n.connected) throw BlockedException("ネットワークに接続されていません")
+            val vpn = n.vpn
+            val lan = n.lan
 
             if (lan && isLocalReachable(localBase)) return@withContext Route(localBase, false)
             if (!remoteBase.isNullOrBlank()) return@withContext Route(remoteBase, true)
@@ -48,20 +63,15 @@ object NetworkGuard {
 
     /** 家の中に戻ったかどうか（外出先接続中に定期的に確認する） */
     suspend fun localAvailable(context: Context, localBase: String): Boolean = withContext(Dispatchers.IO) {
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@withContext false
-        val lan = !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
-        lan && isLocalReachable(localBase)
+        val n = net(context)
+        n.lan && isLocalReachable(localBase)
     }
 
     /** ログイン時用：URLが家の中のアドレスか確認。問題なければ null */
     suspend fun checkLocal(context: Context, baseUrl: String): String? = withContext(Dispatchers.IO) {
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-            ?: return@withContext "ネットワークに接続されていません"
-        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+        val n = net(context)
+        if (!n.connected) return@withContext "ネットワークに接続されていません"
+        if (n.vpn) {
             return@withContext "VPN接続中はログインできません（家のWi-Fiに直接つないでください）"
         }
         val host = Uri.parse(baseUrl).host ?: return@withContext "サーバーのURLが正しくありません"

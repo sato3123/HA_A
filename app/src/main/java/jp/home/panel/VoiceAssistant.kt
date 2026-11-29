@@ -269,7 +269,7 @@ class VoiceAssistant(private val baseUrl: String, private val log: (String) -> U
             }
             while (!stopFlag.get() && SystemClock.elapsedRealtime() < deadline.get()) {
                 // データが来なくても止まらないよう、待たない読み方をする
-                val n = rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING)
+                val n = readMic(rec, buf)
                 val now = SystemClock.elapsedRealtime()
                 if (n < 0) {
                     log("マイクの読み取りエラー ($n)")
@@ -345,7 +345,7 @@ class VoiceAssistant(private val baseUrl: String, private val log: (String) -> U
             rec.startRecording()
             val end = SystemClock.elapsedRealtime() + seconds * 1000L
             while (SystemClock.elapsedRealtime() < end) {
-                val n = rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING)
+                val n = readMic(rec, buf)
                 if (n <= 0) { Thread.sleep(15); continue }
                 var sum = 0.0
                 for (i in 0 until n) sum += buf[i].toDouble() * buf[i]
@@ -429,3 +429,12 @@ class VoiceAssistant(private val baseUrl: String, private val log: (String) -> U
         const val CONVERSATION_KEEP_MS = 5 * 60 * 1000L
     }
 }
+
+/** マイクを読む。Android 6 以上は待たない読み方、Android 5.1（Fire OS 5）は少しずつ読む（録音中は数十ミリ秒で返る） */
+internal fun readMic(rec: AudioRecord, buf: ShortArray): Int =
+    if (android.os.Build.VERSION.SDK_INT >= 23) rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING)
+    else rec.read(buf, 0, minOf(buf.size, 512))
+
+internal fun readMic(rec: AudioRecord, buf: ByteArray): Int =
+    if (android.os.Build.VERSION.SDK_INT >= 23) rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING)
+    else rec.read(buf, 0, minOf(buf.size, 1024))

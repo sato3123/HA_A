@@ -183,28 +183,42 @@ class Updater(private val context: Context) {
             if (got != want) throw IOException("ダウンロードした APK が壊れているか、すり替えられています（SHA-256 が合いません）")
         }
         val pm = context.packageManager
-        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val newApi = android.os.Build.VERSION.SDK_INT >= 28
+        @Suppress("DEPRECATION")
+        val flags = if (newApi) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
         val apk = pm.getPackageArchiveInfo(file.path, flags) ?: throw IOException("ダウンロードした APK を読めません")
         if (apk.packageName != context.packageName) throw IOException("別のアプリの APK です")
-        if (apk.longVersionCode <= BuildConfig.VERSION_CODE) throw IOException("新しい版の APK ではありません")
+        if (androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(apk) <= BuildConfig.VERSION_CODE) throw IOException("新しい版の APK ではありません")
         val mine = pm.getPackageInfo(context.packageName, flags)
         fun certs(p: android.content.pm.PackageInfo): Set<String> {
-            val si = p.signingInfo ?: return emptySet()
-            val sigs = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            val sigs: Array<android.content.pm.Signature>? = if (newApi) {
+                val si = p.signingInfo ?: return emptySet()
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            } else {
+                @Suppress("DEPRECATION") p.signatures
+            }
             return sigs.orEmpty().map { sig ->
                 java.security.MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
             }.toSet()
         }
         val a = certs(apk); val m = certs(mine)
+        // Android 8 以前は、ダウンロードした APK の署名を読めないことがある。そのときは Android 自身の確認
+        // （署名が違うアプリでは上書きインストールできない）に任せる。SHA-256 の確認は上で済んでいる
+        if (!newApi && a.isEmpty() && m.isNotEmpty()) return
         // 鍵の入れ替え（ローテーション）を考えて、いまの署名がどちらかの履歴に入っていればよい
         if (a.isEmpty() || m.isEmpty() || (a intersect m).isEmpty()) throw IOException("APK の署名がいまのアプリと違うため、インストールしません")
     }
 
     /** 「このアプリからのインストールを許可」がオンか */
-    fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
+    @Suppress("DEPRECATION")
+    fun canInstall(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 26) context.packageManager.canRequestPackageInstalls()
+        // Android 7 以前（Fire OS 5）は「提供元不明のアプリ」の設定（端末全体）
+        else Settings.Secure.getInt(context.contentResolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1
 
     fun permissionIntent(): Intent =
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        (if (android.os.Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        else Intent(Settings.ACTION_SECURITY_SETTINGS))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun installIntent(file: File): Intent {
