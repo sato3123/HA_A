@@ -97,6 +97,9 @@ DEFAULT_CONF = {
     # 「機器を直接つなぐ」（ECHONET Lite）の設定を、家のすべての Android 版で同じにするための置き場所：
     # {at, by, enabled, manual_ips, links, devices}（devices はアプリが保存している機器の一覧。大きいので /status には入れない）
     "el_shared": {},
+    # 外出先からの操作（はじめはオフ）：Home Assistant 経由の合図を受けて、選んだ機器だけをこのサーバーが動かす。
+    # remote_devices：[{id: "climate.el_…", name}]、remote_eco：エコキュートの沸き増し・停止
+    "remote_enabled": False, "remote_devices": [], "remote_eco": False,
     "ha_url": "http://192.168.1.45:8123", "ha_token": "",   # エアコンの自動温度調整で使う Home Assistant
     "climate_enabled": False,               # 自動温度調整の全体のオン/オフ
     "climate_rules": [],                    # [{entity, enabled, min, max, source, cool, heat, off}]
@@ -3094,6 +3097,8 @@ def ha_ws_loop():
             if r.get("type") != "auth_ok":
                 raise ConnectionError("Home Assistant の鍵が使えません")
             send(sock, {"id": 1, "type": "subscribe_events", "event_type": "homepanel_el"})
+            send(sock, {"id": 2, "type": "subscribe_events", "event_type": REMOTE_EVENT})  # 外出先からの操作
+            remote_state["pushed_at"] = 0  # Home Assistant を再起動すると消えるので、つながったらすぐ送り直す
             state["ha_ws"] = "つながっています"
             sock.settimeout(50)
             last_ping = time.time()
@@ -3108,6 +3113,10 @@ def ha_ws_loop():
                 if not m or m.get("type") != "event":
                     continue
                 d = (m.get("event") or {}).get("data") or {}
+                if m.get("id") == 2:
+                    uid = ((m.get("event") or {}).get("context") or {}).get("user_id")
+                    threading.Thread(target=remote_handle, args=(d, uid), daemon=True).start()
+                    continue
                 eid, svc = d.get("entity_id"), d.get("service")
                 name = d.get("name") or eid
 
@@ -3122,6 +3131,268 @@ def ha_ws_loop():
             state["ha_ws"] = f"つながっていません（{e}）"
             print("Home Assistant の WebSocket:", e, flush=True)
             time.sleep(30)
+
+
+# ================= 外出先からの操作（Home Assistant 経由の中継） =================
+# 外出先のアプリは、家のサーバーにも機器にも直接つながらない。そこで、Home Assistant のスクリプト（REMOTE_SCRIPT）を呼び、
+# スクリプトが出すイベントをこのサーバーが受けて機器を動かす（スクリプトなら、管理者でない家族も呼べる）。
+# 機器の状態と操作の結果は、センサー（REMOTE_SENSOR）の属性に載せて返す。
+# 受け付けるのは、設定で選んだ機器の、決まった操作だけ。お湯はりは、栓を確かめられないので受け付けない。
+REMOTE_EVENT = "homepanel_remote"
+REMOTE_SCRIPT = "homepanel_remote"
+REMOTE_SENSOR = "sensor.homepanel_remote"
+REMOTE_SERVICES = {
+    "climate": ("turn_on", "turn_off", "set_hvac_mode", "set_temperature", "set_fan_mode"),
+    "light": ("turn_on", "turn_off", "toggle"), "switch": ("turn_on", "turn_off", "toggle"),
+    "cover": ("open_cover", "close_cover", "stop_cover", "set_cover_position"),
+    "eco": ("boost", "auto"),
+}
+REMOTE_PROPS = {"climate": [0x80, 0xB0, 0xB3, 0xBB, 0xBA, 0xA0], "light": [0x80, 0xB0], "switch": [0x80], "cover": [0x80, 0xE0, 0xEA, 0xE1]}
+REMOTE_WORD = {"turn_on": "つける", "turn_off": "消す", "toggle": "切り替え", "set_hvac_mode": "運転モード", "set_temperature": "温度", "set_fan_mode": "風量",
+               "open_cover": "開ける", "close_cover": "閉める", "stop_cover": "止める", "set_cover_position": "開き具合", "boost": "沸き増し", "auto": "止めて自動に戻す"}
+REMOTE_POLL_S = 120     # 機器の状態を読む間隔（読みすぎるとエアコンの返事が遅れるので、短くしすぎない）
+remote_state = {"props": {}, "results": [], "seen": [], "calls": [], "polled_at": 0, "pushed_at": 0, "pushed": None,
+                "script_ok": False, "script_at": 0, "error": None, "cleared": False, "users": {}, "users_at": 0}
+remote_wake = threading.Event()
+
+
+def clean_remote_devices(v):
+    if not isinstance(v, list) or len(v) > 40:
+        return None
+    out = []
+    for x in v:
+        eid = x.get("id") if isinstance(x, dict) else None
+        if not is_el_entity(eid) or eid.split(".")[0] not in REMOTE_PROPS:
+            return None
+        if eid not in [o["id"] for o in out]:
+            out.append({"id": eid, "name": str(x.get("name") or eid)[:40]})
+    return out
+
+
+def remote_check(target, service, data):
+    """外出先からの操作を確かめる。よければ整えた data、だめなら ValueError"""
+    dom = "eco" if target == "eco" else str(target or "").split(".")[0]
+    if dom == "eco":
+        if not conf.get("remote_eco"):
+            raise ValueError("エコキュートは、外出先からの操作がオフです")
+    elif target not in [d.get("id") for d in conf.get("remote_devices") or []]:
+        raise ValueError("この機器は、外出先からの操作がオフです")
+    if service not in REMOTE_SERVICES.get(dom, ()):
+        raise ValueError("この操作は、外出先からはできません")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data) if data.strip() else {}
+        except ValueError:
+            raise ValueError("操作の内容が正しくありません")
+    if not isinstance(data, dict):
+        data = {}
+    out = {}
+    try:
+        for k, lo, hi in (("temperature", 16, 32), ("brightness_pct", 0, 100), ("position", 0, 100)):
+            if data.get(k) is not None:
+                v = float(data[k])
+                if not lo <= v <= hi:
+                    raise ValueError(f"値は {lo}〜{hi} の範囲で指定してください")
+                out[k] = v
+    except TypeError:
+        raise ValueError("操作の内容が正しくありません")
+    for k, ok in (("hvac_mode", set(EL_MODE) | {"off"}), ("fan_mode", set(EL_FAN))):
+        if data.get(k) is not None:
+            if str(data[k]) not in ok:
+                raise ValueError("この設定には対応していません")
+            out[k] = str(data[k])
+    need = {"set_temperature": "temperature", "set_hvac_mode": "hvac_mode", "set_fan_mode": "fan_mode", "set_cover_position": "position"}.get(service)
+    if need and need not in out:
+        raise ValueError("操作の内容が足りません")
+    return out
+
+
+def remote_user_name(uid):
+    if not uid:
+        return "不明"
+    if time.time() - remote_state["users_at"] > 3600 or uid not in remote_state["users"]:
+        remote_state["users_at"] = time.time()
+        try:
+            remote_state["users"] = {u.get("id"): u.get("name") for u in ha_ws_request([{"type": "config/auth/list"}], timeout=8)[0] or []}
+        except Exception as e:
+            print("ユーザーの名前を読めませんでした:", e, flush=True)
+    return remote_state["users"].get(uid) or "不明"
+
+
+def heat_control(action):
+    """今すぐ沸き増し（start）・止めて自動に戻す（auto）。うまくいかなければ理由"""
+    if action == "start":
+        s = eco_caps["set"]
+        if s is None or 0xC0 in s:
+            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xC0, b"\x41")
+        err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+        log("手動で沸き増しを始めました" if not err else f"手動の沸き増しができませんでした（{err}）")
+        if err:
+            return f"エコキュートが沸き増しを受け付けませんでした（{err}）"
+    elif action == "auto":
+        eco_auto("手動の操作")
+    return None
+
+
+def remote_handle(d, uid=None, now=None, sleep=time.sleep):
+    """外出先からの操作を1つ実行し、結果を残す。戻り値：結果の dict（受け付けなければ None）"""
+    now = now or time.time()
+    req = re.sub(r"[^A-Za-z0-9]", "", str(d.get("req") or ""))[:24]
+    if not conf.get("remote_enabled") or not req:
+        return None
+    with lock:
+        if req in remote_state["seen"]:
+            return None  # 同じ合図が2回届いても、1回だけ動かす
+        remote_state["seen"] = (remote_state["seen"] + [req])[-50:]
+        remote_state["calls"] = [t for t in remote_state["calls"] if now - t < 60] + [now]
+        busy = len(remote_state["calls"]) > 30
+    target, service = str(d.get("target") or ""), str(d.get("service") or "")
+    name = "エコキュート" if target == "eco" else next((x["name"] for x in conf.get("remote_devices") or [] if x.get("id") == target), target[:60])
+    who = remote_user_name(uid)
+    err = None
+    try:
+        if busy:
+            raise ValueError("操作が続いているため、1分ほど待ってからもう一度試してください")
+        data = remote_check(target, service, d.get("data"))
+        if target == "eco":
+            if not conf.get("eco_ip"):
+                raise ValueError("エコキュートが登録されていません")
+            if service == "boost" and state.get("away") == "stop":
+                raise ValueError("留守の設定で沸き上げを止めています")
+            e = heat_control("start" if service == "boost" else "auto")
+            if e:
+                raise RuntimeError(e)
+        else:
+            el_call(target, service, data)
+    except Exception as e:
+        err = str(e)[:120] or "操作できませんでした"
+    word = REMOTE_WORD.get(service, service[:20])
+    log(f"外出先からの操作（{who}）：{name}・{word}" + (f"：できませんでした（{err}）" if err else ""))
+    if not err:
+        # 実際に変わったかを、機器から読み直して返す
+        sleep(1.5)
+        try:
+            eco_read() if target == "eco" else remote_read(target)
+        except Exception as e:
+            print("操作のあとの読み直しでエラー:", e, flush=True)
+    r = {"req": req, "ok": not err, "msg": err or "", "at": int(now), "who": who, "name": name, "what": word}
+    with lock:
+        remote_state["results"] = (remote_state["results"] + [r])[-10:]
+    try:
+        remote_push(force=True)
+    except Exception as e:
+        remote_state["error"] = f"Home Assistant に送れませんでした：{e}"
+    return r
+
+
+def remote_read(eid):
+    dom, ip, eoj = el_target(eid)
+    v = el.get(ip, eoj, REMOTE_PROPS[dom], timeout=4)
+    with lock:
+        cur = remote_state["props"].get(eid) or {"p": {}}
+        if v:
+            cur = {"online": True, "p": {**cur["p"], **{f"{k:02X}": b.hex() for k, b in v.items()}}}
+        else:
+            cur = {"online": False, "p": cur["p"]}
+        remote_state["props"][eid] = cur
+    return cur
+
+
+def remote_attributes():
+    eco = state.get("eco") or {}
+    devs = {}
+    for d in conf.get("remote_devices") or []:
+        p = remote_state["props"].get(d["id"]) or {"online": False, "p": {}}
+        devs[d["id"]] = {"name": d["name"], "online": bool(p.get("online")), "p": p["p"]}
+    return {"friendly_name": "ホームパネル：外出先からの操作", "icon": "mdi:home-export-outline", "v": 1, "devices": devs,
+            "eco": {k: eco.get(k) for k in ("online", "remain", "tank", "heating", "manual", "can_manual")} if conf.get("remote_eco") else None,
+            "results": [{k: r[k] for k in ("req", "ok", "msg")} for r in remote_state["results"]]}
+
+
+def remote_push(force=False, post=None, now=None):
+    """状態と結果を Home Assistant のセンサーに載せる（変わったとき・10分ごと）"""
+    now = now or time.time()
+    post = post or (lambda eid, body: ha_req("POST", f"/api/states/{eid}", body))
+    a = remote_attributes()
+    sig = json.dumps(a, sort_keys=True, ensure_ascii=False)
+    if not force and sig == remote_state["pushed"] and now - remote_state["pushed_at"] < 600:
+        return False
+    post(REMOTE_SENSOR, {"state": "on", "attributes": dict(a, at=int(now))})
+    remote_state.update(pushed=sig, pushed_at=now, error=None)
+    return True
+
+
+def remote_script_config():
+    return {"alias": "ホームパネル：外出先からの操作", "description": "ホームパネルのアプリが、外出先から機器を動かすときに使います（自動で作成。消さないでください）",
+            "icon": "mdi:home-export-outline", "mode": "parallel", "max": 20,
+            "sequence": [{"event": REMOTE_EVENT, "event_data": {
+                "req": "{{ hp_req | default('') }}", "target": "{{ hp_target | default('') }}",
+                "service": "{{ hp_service | default('') }}", "data": "{{ hp_data | default('') }}"}}]}
+
+
+def remote_script(on):
+    """中継用のスクリプトを Home Assistant に用意する／消す"""
+    path = f"/api/config/script/config/{REMOTE_SCRIPT}"
+    try:
+        cur = ha_req("GET", path)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        cur = None
+    if not on:
+        if cur is not None:
+            ha_req("DELETE", path)
+        return
+    want = remote_script_config()
+    if not cur or any(cur.get(k) != v for k, v in want.items()):
+        ha_req("POST", path, want)
+
+
+def remote_tick(now=None):
+    now = now or time.time()
+    if not conf.get("ha_token"):
+        remote_state["error"] = "サーバーに Home Assistant の鍵が登録されていません" if conf.get("remote_enabled") else None
+        return
+    if not conf.get("remote_enabled"):
+        if not remote_state["cleared"]:
+            # オフにしたら、スクリプトも、載せた状態も消す
+            remote_script(False)
+            try:
+                ha_req("DELETE", f"/api/states/{REMOTE_SENSOR}")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+            remote_state.update(cleared=True, script_ok=False, script_at=0, pushed=None, pushed_at=0, props={}, results=[], error=None)
+        return
+    remote_state["cleared"] = False
+    if not remote_state["script_ok"] or now - remote_state["script_at"] > 3600:
+        remote_state["script_ok"] = False
+        remote_script(True)
+        remote_state.update(script_ok=True, script_at=now)
+    if now - remote_state["polled_at"] >= REMOTE_POLL_S:
+        remote_state["polled_at"] = now
+        ids = [d["id"] for d in conf.get("remote_devices") or []]
+        with lock:
+            remote_state["props"] = {k: v for k, v in remote_state["props"].items() if k in ids}
+        for eid in ids:
+            remote_read(eid)
+    remote_push(now=now)
+
+
+def remote_loop():
+    while True:
+        try:
+            remote_tick()
+        except Exception as e:
+            remote_state["error"] = f"外出先からの操作の準備ができませんでした：{e}"
+            print(remote_state["error"], flush=True)
+        remote_wake.wait(20)
+        remote_wake.clear()
+
+
+def remote_public():
+    return {"ready": bool(conf.get("remote_enabled") and remote_state["script_ok"] and remote_state["pushed_at"]), "error": remote_state["error"],
+            "last": [{k: r[k] for k in ("at", "who", "name", "what", "ok", "msg")} for r in remote_state["results"][::-1]]}
 
 
 def device_timer_loop():
@@ -4889,6 +5160,7 @@ def public_state():
                               "every_min": float(conf.get("el_rescue_min") or 3),
                               "repeat": int(conf.get("el_rescue_repeat") or 1), "all": bool(conf.get("el_rescue_all")),
                               "at": el_rescue_state["last"] or None, "error": el_rescue_state["error"]},
+                "remote": remote_public(),
                 "server_setup": server_setup_info(),
                 "aiseg_daily": {"ok": aiseg_daily["ok"], "pages": aiseg_daily["pages"]},
                 "night_stop": bool(state.get("night_stop")), "power": state.get("power"), "surplus_from": state.get("surplus_from"), "aiseg_error": state.get("aiseg_error"), "config": c, "plan": state.get("plan"), "shift_unsupported": bool(state.get("shift_unsupported")), "log": state["log"][:40], "status": state["status"],
@@ -5359,6 +5631,14 @@ class Api(BaseHTTPRequestHandler):
                     if not isinstance(ed, list) or len(ed) > 100 or not all(isinstance(x, dict) and is_el_entity(x.get("id")) for x in ed):
                         return self._ok({"error": "ECHONET Lite の機器の一覧が正しくありません"}, 400)
                     b["el_devices"] = [{"id": x["id"], "name": str(x.get("name") or "")[:40], "room": str(x.get("room") or "")[:20]} for x in ed]
+                if "remote_devices" in b:
+                    v = clean_remote_devices(b["remote_devices"])
+                    if v is None:
+                        return self._ok({"error": "外出先から操作する機器の選び方が正しくありません"}, 400)
+                    b["remote_devices"] = v
+                for k_ in ("remote_enabled", "remote_eco"):
+                    if k_ in b and not isinstance(b[k_], bool):
+                        return self._ok({"error": "外出先からの操作の設定が正しくありません"}, 400)
                 if "el_shared" in b:
                     v = b["el_shared"]
                     ok = isinstance(v, dict) and len(json.dumps(v)) <= 512 * 1024 and isinstance(v.get("at"), (int, float)) \
@@ -5449,6 +5729,9 @@ class Api(BaseHTTPRequestHandler):
             # 何がどう変わったか、どこから変えたか（あとで「勝手に変わった」を調べられるように）
             log("設定を変えました（" + who + f"・{ip}）：" + ("、".join(changes) if changes else "変更なし"))
             wake.set()
+            if any(k.startswith("remote_") for k in b):
+                remote_state["polled_at"] = 0
+                remote_wake.set()
             res = public_state()
             ignored = [k for k in b if k not in allowed]
             if ignored:
@@ -5588,19 +5871,10 @@ class Api(BaseHTTPRequestHandler):
             eco_read()
             return self._ok(dict(public_state(), bath=res))
         if p == "/heat":
-            a = b.get("action")
-            if a == "start":
-                s = eco_caps["set"]
-                if s is None or 0xC0 in s:
-                    el.setc(conf["eco_ip"], conf["eco_eoj"], 0xC0, b"\x41")
-                err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
-                log("手動で沸き増しを始めました" if not err else f"手動の沸き増しができませんでした（{err}）")
-                if err:
-                    eco_read()
-                    return self._ok({"error": f"エコキュートが沸き増しを受け付けませんでした（{err}）"}, 400)
-            elif a == "auto":
-                eco_auto("手動の操作")
+            err = heat_control(b.get("action"))
             eco_read()
+            if err:
+                return self._ok({"error": err}, 400)
             return self._ok(public_state())
         if p == "/diagnose":
             return self._ok({"text": diagnose()})
@@ -5709,6 +5983,7 @@ def main():
     threading.Thread(target=fuel_auto_loop, daemon=True).start()
     threading.Thread(target=months_loop, daemon=True).start()
     threading.Thread(target=precond_loop, daemon=True).start()
+    threading.Thread(target=remote_loop, daemon=True).start()
     print(f"おひさま沸き上げのサービスを開始（画面用 127.0.0.1:{API_PORT}）", flush=True)
     ThreadingHTTPServer(("127.0.0.1", API_PORT), Api).serve_forever()
 

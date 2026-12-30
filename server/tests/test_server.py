@@ -209,6 +209,85 @@ class TestGroups(SolarTestBase):
         self.assertEqual(g[0]["action"], "off")
 
 
+class TestRemote(SolarTestBase):
+    """外出先からの操作（Home Assistant 経由の中継）"""
+    AC = "climate.el_192_168_1_12_013001"
+
+    def setUp(self):
+        super().setUp()
+        m = self.m
+        self.keep = {k: m[k] for k in ("el", "ha_req", "remote_user_name", "eco_read")}
+        self.kconf = dict(m["conf"])
+        self.kstate = m["state"].get("away")
+        m["el"] = self.el = FakeEl()
+        self.el.get = lambda ip, eoj, epcs, timeout=3: {0x80: b"\x30", 0xB3: bytes([26])}
+        self.posts = []
+        m["ha_req"] = lambda method, path, body=None: self.posts.append((method, path, body))
+        m["remote_user_name"] = lambda uid: "母"
+        m["eco_read"] = lambda: None
+        m["conf"].update(remote_enabled=True, remote_eco=False, remote_devices=[{"id": self.AC, "name": "寝室"}], eco_ip="192.168.1.20", eco_eoj="026B01")
+        m["remote_state"].update(props={}, results=[], seen=[], calls=[], pushed=None, pushed_at=0)
+        self.n = 0
+
+    def tearDown(self):
+        m = self.m
+        m.update(self.keep)
+        m["conf"].clear(); m["conf"].update(self.kconf)
+        m["state"]["away"] = self.kstate
+
+    def go(self, target, service, data=None, req=None):
+        self.n += 1
+        return self.m["remote_handle"]({"req": req or f"r{self.n}", "target": target, "service": service, "data": data}, "u1", sleep=lambda s: None)
+
+    def test_runs_and_returns_state(self):
+        r = self.go(self.AC, "set_hvac_mode", '{"hvac_mode": "heat", "temperature": 22}')
+        self.assertTrue(r["ok"], r)
+        self.assertEqual([x[2:] for x in self.el.sent], [(0x80, b"\x30"), (0xB0, b"\x43"), (0xB3, bytes([22]))])
+        method, path, body = self.posts[-1]
+        self.assertEqual((method, path), ("POST", "/api/states/sensor.homepanel_remote"))
+        a = body["attributes"]
+        self.assertEqual(a["devices"][self.AC]["p"], {"80": "30", "B3": "1a"})
+        self.assertEqual(a["results"][-1], {"req": "r1", "ok": True, "msg": ""})
+        self.assertNotIn("母", json.dumps(a, ensure_ascii=False), "だれが操作したかは、Home Assistant の画面に出さない")
+
+    def test_only_allowed(self):
+        for t, s, d in (("climate.el_192_168_1_99_013001", "turn_on", None), ("eco", "boost", None), (self.AC, "open_cover", None),
+                        (self.AC, "set_temperature", {"temperature": 50}), (self.AC, "set_temperature", {}), (self.AC, "set_hvac_mode", {"hvac_mode": "x"}),
+                        ("lock.front", "unlock", None), (self.AC, "set_temperature", "{bad")):
+            r = self.go(t, s, d)
+            self.assertFalse(r["ok"], (t, s, d))
+        self.assertEqual(self.el.sent, [])
+        # お湯はりは、エコキュートを許していてもできない
+        self.m["conf"]["remote_eco"] = True
+        self.assertFalse(self.go("eco", "bath")["ok"])
+        self.assertEqual(self.el.sent, [])
+        # 全体をオフにすると、何も受け付けない
+        self.m["conf"]["remote_enabled"] = False
+        self.assertIsNone(self.go(self.AC, "turn_off"))
+        self.assertEqual(self.el.sent, [])
+
+    def test_eco_duplicate_and_limit(self):
+        m = self.m
+        m["conf"]["remote_eco"] = True
+        self.assertTrue(self.go("eco", "boost", req="same")["ok"])
+        self.assertIn((0xB0, b"\x42"), [x[2:] for x in self.el.sent])
+        n = len(self.el.sent)
+        self.assertIsNone(self.go("eco", "boost", req="same"))
+        self.assertEqual(len(self.el.sent), n)
+        m["state"]["away"] = "stop"
+        self.assertIn("留守", self.go("eco", "boost")["msg"])
+        m["state"]["away"] = None
+        last = [self.go(self.AC, "turn_off") for _ in range(35)][-1]
+        self.assertIn("1分", last["msg"])
+
+    def test_clean_devices(self):
+        c = self.m["clean_remote_devices"]
+        self.assertIsNone(c([{"id": "climate.living"}]))
+        self.assertIsNone(c([{"id": "climate.el_8_8_8_8_013001"}]))
+        self.assertIsNone(c("x"))
+        self.assertEqual(len(c([{"id": self.AC, "name": "a"}, {"id": self.AC}])), 1)
+
+
 class TestKindGroups(SolarTestBase):
     """「すべての照明」のように、種類で選ぶボタン"""
 
@@ -899,7 +978,7 @@ CONFIG_SAMPLES = {
     "aiseg_url": ("http://192.168.1.216",), "aiseg_user": ("aiseg2",), "aiseg_password": ("pw-test",), "night_heat_pct": (60,),
     "hot_store_tomorrow": (False,), "hot_auto": (True,), "hot_margin_l": (120,), "prep_hour": (18,), "night_start_hour": (22,),
     "heat_rate_lph": (150,), "heat_guard": (False,), "heat_guard_kw": (2.5,), "night_late": (False,), "night_end_hour": (6,), "tank_temp": (70,), "tank_temp_auto": (False,), "bath_early": (False,), "aiseg_to_ha": (False,),
-    "tank_loss_w_per_k": (1.2,), "night_late_tol_yen": (2.0,), "hot_temp_learn": (False,), "el_rescue": (False,), "el_rescue_min": (5,), "el_rescue_all": (True,), "el_rescue_repeat": (2,),
+    "tank_loss_w_per_k": (1.2,), "night_late_tol_yen": (2.0,), "hot_temp_learn": (False,), "el_rescue": (False,), "el_rescue_min": (5,), "el_rescue_all": (True,), "el_rescue_repeat": (2,), "remote_enabled": (True,), "remote_eco": (True,), "remote_devices": ([{"id": "climate.el_192_168_1_12_013001", "name": "寝室"}],),
     "el_rescue_ips": (["192.168.1.30"],), "el_known_ips": (["192.168.1.12"],), "ha_token": ("token-test",),
     "climate_enabled": (True,), "climate_rules": ([{"entity": "climate.x", "enabled": True, "min": 20, "max": 26, "source": "sensor.t"}],),
     "tariff_plan": ("custom",), "tariff_contract": (40,), "tariff_fuel": (-1.5,), "tariff_sell": (8.5,),

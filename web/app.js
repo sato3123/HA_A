@@ -408,7 +408,7 @@
   function allEntities() {
     if (!S.ha) return [];
     return Object.values(S.ha.states)
-      .filter((e) => SUPPORTED.includes(dom(e)))
+      .filter((e) => SUPPORTED.includes(dom(e)) && e.entity_id !== "script.homepanel_remote") // 外出先からの操作の中継用
       .sort((a, b) => SUPPORTED.indexOf(dom(a)) - SUPPORTED.indexOf(dom(b)) || nameOf(a).localeCompare(nameOf(b), "ja"));
   }
   function shownEntitiesAll() {

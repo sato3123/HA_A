@@ -397,8 +397,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         automations.value = m.values.filter { it.domain == "automation" }.sortedBy { it.name }
         updateThermos(m)
+        updateRemote()
         haEntityList = m.values
-            .filter { it.domain in SUPPORTED_DOMAINS }
+            .filter { it.domain in SUPPORTED_DOMAINS && it.entityId != REMOTE_SCRIPT_ENTITY }
             .sortedWith(compareBy({ SUPPORTED_DOMAINS.indexOf(it.domain) }, { it.name }))
         mergeEntities()
 
@@ -1278,6 +1279,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ================= 機器操作 =================
 
     fun call(e: Entity, service: String, data: JSONObject = JSONObject(), domain: String = e.domain) {
+        // 外出先：ECHONET Lite の機器は、Home Assistant 経由で家のサーバーに頼む
+        if (route.value?.remote == true) {
+            val d = remoteDeviceFor(e.entityId)
+            if (d != null && (isEchonetEntity(e.entityId) || e.attributes.optString("via") == "remote")) {
+                remoteCall(d.entityId, e.name, service, data, e.isOn)
+                return
+            }
+            if (isEchonetEntity(e.entityId)) {
+                message.value = "「${e.name}」は、外出先からの操作がオフです（家の中で ⚙️ 設定 →「接続」→「外出先からの操作」で選べます）"
+                return
+            }
+        }
         followUp(e)
         // 対応付けた機器は、家の中では ECHONET Lite で直接、外出先では Home Assistant 経由で操作する
         linkedEl(e.entityId)?.takeIf { useEchonet(it) }?.let { d ->
@@ -1334,6 +1347,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (ex: Exception) {
                 message.value = "「${e.name}」を操作できませんでした: ${ex.message}"
             }
+        }
+    }
+
+    // ================= 外出先からの操作（Home Assistant 経由で家のサーバーに頼む） =================
+    /** 外出先にいて、家のサーバーが載せた状態が読めるときだけ値がある */
+    val remoteInfo = MutableStateFlow<RemoteInfo?>(null)
+    val remoteAsk = MutableStateFlow<RemoteAsk?>(null)
+    /** 家のサーバーの準備の状態と、最近の操作（設定の画面用） */
+    val serverRemote = MutableStateFlow<JSONObject?>(null)
+
+    private fun updateRemote() {
+        val before = remoteInfo.value
+        val s = if (route.value?.remote == true) allStates.value[REMOTE_SENSOR] else null
+        remoteInfo.value = s?.let { RemoteInfo.parse(it.attributes, elDevices.value) }
+        if (before == null && remoteInfo.value == null) return
+        // 家の中で読んだ値は、外出先では古いままになるので出さない
+        if (before == null) { live.value = null; hotPlan.value = null }
+        updateSolarView()
+    }
+
+    /** この機器（Home Assistant の機器に対応付けたものも）を、外出先から操作できるか */
+    private fun remoteDeviceFor(entityId: String): ElDevice? {
+        val list = remoteInfo.value?.devices ?: return null
+        val id = if (isEchonetEntity(entityId)) entityId else elLinks.value.entries.firstOrNull { it.value == entityId }?.key
+        return list.firstOrNull { it.entityId == id }
+    }
+
+    private fun remoteCall(target: String, name: String, service: String, data: JSONObject, isOn: Boolean) {
+        val go = { sendRemote(target, name, service, data); Unit }
+        if (remoteNeedsConfirm(service, data, isOn)) {
+            val what = if (service == "open_cover" || service == "set_cover_position") "動かし" else "つけ"
+            remoteAsk.value = RemoteAsk("「$name」を${what}ますか？ 家に人がいないときは、まわりに危ないものがないか思い出してから操作してください。", go)
+        } else go()
+    }
+
+    private fun sendRemote(target: String, name: String, service: String, data: JSONObject) = viewModelScope.launch {
+        val c = client ?: run { message.value = "Home Assistant につながっていません"; return@launch }
+        val req = "a" + java.util.UUID.randomUUID().toString().replace("-", "").take(15)
+        toastRequest.tryEmit("「$name」：家のサーバーに頼んでいます…")
+        try {
+            c.request(JSONObject().put("type", "call_service").put("domain", "script").put("service", "homepanel_remote")
+                .put("service_data", JSONObject().put("hp_req", req).put("hp_target", target).put("hp_service", service).put("hp_data", data.toString())))
+            // 家のサーバーが機器を動かして、結果を載せるのを待つ
+            val err = kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                remoteInfo.first { it?.results?.containsKey(req) == true }?.results?.get(req)
+            }
+            when {
+                err == null -> message.value = "「$name」：家のサーバーから返事がありません。操作できたかわからないので、少し待って状態を確かめてください"
+                err.isNotEmpty() -> message.value = "「$name」を操作できませんでした：$err"
+                else -> toastRequest.tryEmit("「$name」を操作しました")
+            }
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            message.value = "「$name」を操作できませんでした：${ex.message}（家のサーバーの「外出先からの操作」がオンか確かめてください）"
         }
     }
 
@@ -2111,12 +2179,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Home Assistant の機器と ECHONET Lite の機器を1つの一覧にする（対応付けた機器は1つにまとめる） */
     private fun mergeEntities() {
-        val elEnts = if (elEnabled.value) elDevices.value.filter { it.haDomain in SUPPORTED_DOMAINS } else emptyList()
+        // 外出先では、家のサーバーが載せた状態を使う（選んでいない機器は、この端末が知っているまま）
+        val remote = remoteInfo.value?.devices.orEmpty()
+        val local = if (elEnabled.value) elDevices.value.filter { it.haDomain in SUPPORTED_DOMAINS } else emptyList()
+        val elEnts = remote + local.filter { l -> remote.none { it.entityId == l.entityId } }
         val links = elLinks.value
         val haIds = haEntityList.map { it.entityId }.toSet()
         val ha = haEntityList.map { h ->
             val d = links.entries.firstOrNull { it.value == h.entityId }?.key?.let { id -> elEnts.firstOrNull { it.entityId == id } }
-            if (d != null && useEchonet(d)) {
+            if (d != null && h.unavailable && d in remote && d.online) {
+                // 外出先で、Home Assistant では「利用不可」になっている機器：家のサーバー経由で操作する
+                val x = d.toEntity()
+                val a = JSONObject(x.attributes.toString()).put("friendly_name", h.name).put("via", "remote")
+                Entity(h.entityId, x.state, a, lastChanged = h.lastChanged, lastUpdated = x.lastUpdated)
+            } else if (d != null && d !in remote && useEchonet(d)) {
                 // ECHONET Lite で操作するときは、機器から直接読んだ状態を出す（名前と ID は Home Assistant のもの）
                 val x = d.toEntity()
                 val a = JSONObject(x.attributes.toString()).put("friendly_name", h.name).put("via", "echonet")
@@ -2128,7 +2204,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cams = ipCameras.value.map { it.toEntity() }
         allEntities.value = (ha + el + cams)
             .sortedWith(compareBy({ SUPPORTED_DOMAINS.indexOf(it.domain) }, { it.name }))
-        pushElDevicesSoon(el)
+        if (route.value?.remote != true) pushElDevicesSoon(el)
     }
 
     // ECHONET Lite の機器の一覧をサーバーに送る（iPad 版の自動化でも選べるように。サーバーが操作する）
@@ -2199,8 +2275,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { echonet.status.collect { elStatus.value = it } }
         viewModelScope.launch { echonet.diagnostics.collect { elDiagnostics.value = it } }
-        // 家の中・外出先が変わったら、操作の経路を切り替える
-        viewModelScope.launch { route.collect { mergeEntities() } }
         if (!solarStarted) {
             solarStarted = true
             startSolarHeat()
@@ -2845,6 +2919,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun ecoManualStart() = viewModelScope.launch {
+        // 外出先（画面で確かめてから押している）
+        if (route.value?.remote == true && remoteInfo.value?.eco != null) { sendRemote("eco", "エコキュート", "boost", JSONObject()); return@launch }
         if (isServerMode) {
             if (serverPost("/heat", JSONObject().put("action", "start"))) toastRequest.tryEmit("♨️ 沸き増しを始めました")
             return@launch
@@ -2878,6 +2954,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun ecoBackToAuto() = viewModelScope.launch {
+        if (route.value?.remote == true && remoteInfo.value?.eco != null) { sendRemote("eco", "エコキュート", "auto", JSONObject()); return@launch }
         if (isServerMode) { serverPost("/heat", JSONObject().put("action", "auto")); return@launch }
         ecoAuto("手動の操作")
         updateSolarView()
@@ -3455,6 +3532,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val keepLocal = confChangedAt.filter { (_, t) -> now - t < 20_000 }.keys
         val cur = serverConf.value
         serverConf.value = conf.keys().asSequence().associateWith { k -> if (k in keepLocal && cur.containsKey(k)) cur[k] else conf.opt(k) }
+        serverRemote.value = j.optJSONObject("remote")
         serverHeatTemp.value = j.optJSONObject("heat_temp")
         serverBath.value = j.optJSONObject("bath")
         serverAisegHa.value = j.optJSONObject("aiseg_ha")
@@ -3489,6 +3567,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun solarTick() {
+        if (remoteInfo.value?.eco != null) return // 外出先では家のサーバーに直接つながらない。状態は Home Assistant から受け取る
         if (isServerMode) {
             try {
                 applyServerState(serverCall("/status", null))
@@ -3586,6 +3665,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun updateSolarView() {
+        // 外出先：家のサーバーが Home Assistant に載せた状態を出す（お湯はりは、栓を確かめられないので出さない）
+        remoteInfo.value?.let { r ->
+            val e = r.eco
+            if (e != null) {
+                val ok = !r.stale() && e.optBoolean("online")
+                fun b(k: String): Boolean? = if (!ok || e.isNull(k)) null else e.optBoolean(k)
+                fun i(k: String): Int? = if (!ok || e.isNull(k)) null else e.optInt(k)
+                val t = java.time.Instant.ofEpochMilli(r.at).atZone(java.time.ZoneId.of("Asia/Tokyo"))
+                solarHeat.value = SolarHeatView(null, i("remain"), i("tank"), b("heating"), b("manual"), null, null, null, null,
+                    ok && e.optBoolean("can_manual"), false,
+                    if (ok) "外出先：家のサーバーから ${t.hour}:${String.format("%02d", t.minute)} に受け取った状態です" else "外出先：エコキュートの状態を受け取れていません",
+                    null, emptyList(), deviceName = "エコキュート（外出先）", server = true)
+                return
+            }
+        }
         if (isServerMode) {
             solarHeat.value = (serverView ?: SolarHeatView(null, null, null, null, null, null, null, null, null, false, false,
                 "サーバーの状態を読み込んでいます…", null, emptyList(), deviceName = "エコキュート（サーバーで管理）", server = true))
@@ -4019,6 +4113,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // このタブレットの設定が書き込まれたら「保存しました」と出す
         prefs.onSaved { saveStatus.value = SaveStatus(SaveStatus.SAVED, where = "このタブレット") }
+        // 家の中・外出先が変わったら、操作の経路を切り替える
+        viewModelScope.launch { route.collect { updateRemote(); mergeEntities() } }
         // 起動したら一度、ホームパネルで作ったスケジュール・オートメーションを読み、古い形のものを新しい形で保存し直す
         // （エアコンを運転する操作の「つかなければもう一度」など。オートメーションの画面を開かなくても直るように）
         viewModelScope.launch {

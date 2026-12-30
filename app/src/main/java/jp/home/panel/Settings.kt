@@ -372,6 +372,9 @@ fun SettingsScreen(vm: MainViewModel, onClose: () -> Unit, onEnableWake: () -> U
             // ---- ホームパネルのサーバー ----
             item { SectionTitle("ホームパネルのサーバー（Proxmox のコンテナ）") }
             item { ServerAddressCard(vm) }
+            // ---- 外出先からの操作 ----
+            item { SectionTitle("外出先からの操作（ECHONET Lite・エコキュート）") }
+            item { RemoteSettings(vm) }
             // ---- 外出先 ----
             item { SectionTitle("外出先からの接続（Home Assistant Cloud）") }
             item {
@@ -695,7 +698,7 @@ val SETTINGS_MENU = listOf(
     MenuItem("notify", "🔔", "スマートフォンへのお知らせ", "知らせる先・30分の電気の上限", "お知らせ・声", "通知 デマンド"),
     MenuItem("voice", "🎤", "音声と自宅の位置", "呼びかけ・アシスタント", "お知らせ・声", "マイク ウェイクワード AI"),
     MenuItem("calendar", "📅", "カレンダー", "TimeTree の予定", "お知らせ・声", "TimeTree"),
-    MenuItem("connection", "🌐", "接続", "サーバーの IP・外出先", "つなぐ", "Proxmox コンテナ アドレス Home Assistant Cloud リモート"),
+    MenuItem("connection", "🌐", "接続", "サーバーの IP・外出先からの操作", "つなぐ", "宅外 リモート操作 エコキュート ECHONET Proxmox コンテナ アドレス Home Assistant Cloud リモート"),
     MenuItem("echonet", "📡", "機器を直接つなぐ", "ECHONET Lite", "つなぐ", "エアコン エコキュート IP 共有"),
     MenuItem("cameras", "📷", "カメラ", "登録・記録と分析", "つなぐ", "録画 動き"),
     MenuItem("family", "👪", "家族に配る", "招待コード・QR でアプリを入れる", "その他", "インストール 配布 共有 端末 追加 iPad"),

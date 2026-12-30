@@ -440,6 +440,7 @@ private fun HomeScreen(vm: MainViewModel, onMic: () -> Unit, onEnableWake: () ->
     }
     }
 
+    RemoteAskDialog(vm)
     if (showTimers) TimerDialog(vm, onDismiss = { showTimers = false })
     if (showCalendar) CalendarDialog(vm, onDismiss = { showCalendar = false })
     if (showEnergyDetail) EnergyDetailDialog(vm, onOpenEnergy = { showEnergy = true }, onDismiss = { showEnergyDetail = false })
