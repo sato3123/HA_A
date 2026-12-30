@@ -1432,6 +1432,8 @@ def auto_now():
     g = guard_public()
     if g.get("active"):
         out.append({"icon": "⏸", "text": "買う電気が多いので、お湯の沸き上げを一時停止しています" + (f"（{g['reason']}）" if g.get("reason") else "")})
+    elif g.get("short"):
+        out.append({"icon": "♨", "text": f"買う電気が多いですが、お湯が足りなくなりそうなので沸かしています（{g['short']}）"})
     if state.get("by_us"):
         out.append({"icon": "☀", "text": "太陽光の余った電気で、お湯を沸かしています"})
     nh = state.get("night_heat")
@@ -4037,7 +4039,7 @@ def prep_tick(eco, now):
         return
     # 夕方の時刻に目標まで用意できた後は、その日の計画（夕方の時刻の予想＋余裕）を基準にする。
     # お湯を使って減っても、使った分は予想のうちなので沸かし足さない。予想と余裕を使い切って、
-    # なお「残りの予想」より少なくなったときと、ほとんど空（タンクの10%未満）のときだけ沸かし足す。
+    # なお「残りの予想」より少なくなったときと、ほとんど空（タンクの10%未満。予想より多く使った日は20%未満）のときだけ沸かし足す。
     met = st.get("met")
     if in_evening and not met and not st.get("heating") and st.get("target") and remain >= st["target"] - 5:
         base_need = evening_need(now.date(), None)
@@ -4053,7 +4055,10 @@ def prep_tick(eco, now):
         st["until"] = end_at.strftime("%H:%M") if end_h < 24 else f"翌{end_h - 24}:00"
         tank = eco.get("tank") or 0
         left_pred = max(0, met["predicted"] - met["used"])
-        floor = max(left_pred, int(tank * 0.1) if tank else 0)
+        # 予想より多く使っているときは、ほとんど空になる前（タンクの20%）から沸かし足す。予想の範囲なら10%まで待つ
+        low_pct = HOT_SHORT_PCT if met["used"] > met["predicted"] else 10
+        low = tank * low_pct // 100
+        floor = max(left_pred, low)
         st["floor"] = floor
         st["short"] = max(0, floor - remain)
         if st.get("heating"):
@@ -4069,7 +4074,8 @@ def prep_tick(eco, now):
             return
         target = floor + 20
         why = (f"予想（{met['predicted']}L）と余裕を使い切り、今夜の沸き上げ（{st['until']}）までの残りの予想 {left_pred}L より少なくなった"
-               if left_pred >= int(tank * 0.1 if tank else 0) else "お湯がほとんど残っていない（タンクの10%未満）")
+               if left_pred >= low else f"予想より多く使い、お湯が少なくなった（タンクの{low_pct}%未満）" if low_pct > 10
+               else "お湯がほとんど残っていない（タンクの10%未満）")
         st["target"] = target
     else:
         need = evening_need(now.date(), now.hour if in_evening else None)
@@ -4163,9 +4169,46 @@ def guard_level_kw():
     return 3.0, "目安"
 
 
+HOT_SHORT_PCT = 20      # 残りがこれより少なければ「お湯が足りない」とみなす（%）
+HOT_SHORT_AHEAD_H = 3   # この時間のうちに使う予想より残りが少なければ「足りない」とみなす
+
+
+def hot_short(eco, now=None):
+    """お湯が足りなくなりそうか。足りなくなりそうなら理由、そうでなければ None（このときは、買電が多くても沸き上げを止めない）：
+    ・残りがタンクの20%未満
+    ・この1時間と同じ勢いで使うと、あと1時間で20%未満になる
+    ・これから3時間に使う予想（過去の記録から）より残りが少ない（お湯の量の自動がオンのとき）"""
+    remain, tank = (eco or {}).get("remain"), (eco or {}).get("tank")
+    if remain is None or not tank:
+        return None
+    if remain * 100 < tank * HOT_SHORT_PCT:
+        return f"残り {remain}L（{remain * 100 // tank}%）"
+    cut = time.time() - 3600
+    with lock:
+        rs = [p[1] for p in energy.get("hot") or [] if p[0] >= cut] + [remain]
+    used = sum(max(0, a - b) for a, b in zip(rs, rs[1:]))
+    # 1分ごとの値は数Lずつ上下にゆれるので、はじめと終わりの差でも確かめる（沸かしながら使っているときは、使った分だけを見る）
+    if used >= 40 and rs[0] - remain < 20 and not (eco or {}).get("heating"):
+        used = 0
+    if used >= 40 and (remain - used) * 100 < tank * HOT_SHORT_PCT:
+        return f"この1時間に約{round(used)}L 使い、残り {remain}L"
+    if conf.get("hot_auto"):
+        now = now or datetime.now()
+        try:
+            p = predict_span(now.date(), now.hour, now.hour + HOT_SHORT_AHEAD_H)
+            need = round(p["liters"] * learn_draw_ratio()["r"]) if p else 0
+        except Exception as e:
+            print("お湯が足りるかの見込みでエラー:", e, flush=True)
+            need = 0
+        if need and remain < need:
+            return f"残り {remain}L がこれから{HOT_SHORT_AHEAD_H}時間に使う予想 {need}L より少ない"
+    return None
+
+
 def guard_tick(eco, surplus, step_s):
     """買電が多いあいだは沸き上げを止める（沸き上げ自動設定 B0=0x43）。下がったら、止める前の設定（自動／手動沸き増し）に戻す。
-    お湯が少ないとき（20%未満）や、止めて1時間たったときは止めない（湯切れを防ぐ）"""
+    お湯が足りなくなりそうなとき（hot_short）は、買電が多くても止めず、止めていたら沸かし直す。止めるのは1時間まで（湯切れを防ぐ）"""
+    guard["short"] = None
     if not conf.get("heat_guard") or not eco or not eco.get("can_manual", True) or surplus is None:
         if guard["active"]:
             guard_release("見張りをやめたため")
@@ -4181,16 +4224,24 @@ def guard_tick(eco, surplus, step_s):
     demand_hot = d.get("target") == "buy" and d.get("warn_kw") and (d.get("projected_kw") or 0) > d["warn_kw"]
     over = buy_w >= level_kw * 1000 or demand_hot
     now = time.time()
-    pct = remain_pct(eco)
+    short = hot_short(eco)
     if not guard["active"]:
         guard["over"] = guard["over"] + step_s if over and eco.get("heating") else 0
-        if guard["over"] >= 60 and now >= guard["cool_until"] and (pct is None or pct >= 20):
+        if short and guard["over"] >= 60:
+            guard["short"] = short
+            if not guard.get("short_logged") or now - guard["short_logged"] > 3600:
+                guard["short_logged"] = now
+                log(f"買電が多い（{buy_w / 1000:.1f}kW）ですが、お湯が足りなくなりそうなので沸かし続けます（{short}）")
+        elif guard["over"] >= 60 and now >= guard["cool_until"]:
             mode = b"\x42" if eco.get("manual") else b"\x41"
             if not el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43"):
                 guard.update(active=True, since=now, under=0, mode=mode, buy_before=buy_w, eco_w=None, last_pause=now,
                              reason=(f"30分の電力が {d.get('projected_kw')}kW になりそう" if demand_hot and buy_w < level_kw * 1000
                                      else f"買電 {buy_w / 1000:.1f}kW"))
                 log(f"買電が多いので沸き上げを一時停止しました（{guard['reason']}・目安 {level_kw:.1f}kW：{how}）")
+        return
+    if short:
+        guard_release(f"買電が多くても沸かします：お湯が足りなくなりそうなため（{short}）", cool=1800, short=True)
         return
     # 止めている：止めた直後の買電の下がり方から、エコキュートの電力を覚える（戻したらまた上がるので、その分を見込む）
     if guard["eco_w"] is None and now - guard["since"] >= 120:
@@ -4206,12 +4257,13 @@ def guard_tick(eco, surplus, step_s):
         guard_release(f"買電が {buy_w / 1000:.1f}kW に下がったため")
     elif now - guard["since"] > 3600:
         guard_release("1時間止めたため（お湯切れを防ぐため、しばらく止めません）", cool=1800)
-    elif pct is not None and pct < 15:
-        guard_release(f"残りのお湯が少ない（{pct}%）ため", cool=1800)
 
 
-def guard_release(reason, cool=0):
+def guard_release(reason, cool=0, short=False):
     mode = guard["mode"] or b"\x41"
+    if short and mode == b"\x41" and state.get("night_stop"):
+        # お湯が足りないときは「夜は止める」より優先して、自動の沸き上げに戻す
+        state["night_stop"] = False
     # 止めているあいだに「「夜は止める」」（目標まで沸いた・晴れの夜）になったときは、止めたままにする
     if mode == b"\x41" and state.get("night_stop"):
         mode = b"\x43"
@@ -4224,7 +4276,7 @@ def guard_public():
     lv, how = guard_level_kw()
     return {"enabled": bool(conf.get("heat_guard")), "active": guard["active"], "since": guard["since"] if guard["active"] else None,
             "reason": guard["reason"] if guard["active"] else "", "level_kw": round(lv, 2), "level_how": how,
-            "eco_w": round(guard["eco_w"]) if guard["eco_w"] else None}
+            "eco_w": round(guard["eco_w"]) if guard["eco_w"] else None, "short": guard.get("short")}
 
 
 def remain_pct(eco):
@@ -4595,16 +4647,16 @@ def tick():
             state["ensure"] = True
             log(f"残りのお湯が少ない（{pct}%）ため、売電が無くても沸き増しを始めました（お湯切れを防ぐため）")
 
-    # 買電が多くて一時停止しているあいだは、沸かし始めない（夕方の準備・昼の沸き増しも待つ）
-    if guard["active"]:
-        state["status"] = f"買電が多いので沸き上げを一時停止しています（{guard['reason']}）"
-        return
-
-    # 夕方の準備（過去の使用量から）
+    # 夕方の準備（過去の使用量から）。お湯切れを防ぐための沸き上げなので、買電が多くて一時停止しているあいだも見張る
+    # （足りなければ、一時停止をやめて沸かす）
     try:
         prep_tick(eco, now)
     except Exception as e:
         print("夕方の準備でエラー:", e, flush=True)
+    # 買電が多くて一時停止しているあいだは、昼の沸き増しを始めない
+    if guard["active"]:
+        state["status"] = f"買電が多いので沸き上げを一時停止しています（{guard['reason']}）"
+        return
     prep_on = bool((state.get("prep") or {}).get("heating"))
 
     # 2. 昼：売電をリアルタイムに見て沸き増し
@@ -5333,6 +5385,21 @@ class Api(BaseHTTPRequestHandler):
                 if "demand_notify" in b:
                     if not isinstance(b["demand_notify"], list) or not all(re.fullmatch(r"notify\.[a-z0-9_]+", str(x)) for x in b["demand_notify"]):
                         return self._ok({"error": "通知先が正しくありません（notify.〇〇）"}, 400)
+                # 夜の沸き上げの減らし方：「夜は止める」から勝手に変わらないように、確かめたうえでの変更だけ受け付ける
+                nm_ok = b.pop("night_method_confirm", None) is True
+                ip = client_ip_of(self)
+                ua = self.headers.get("User-Agent", "")
+                who = "Android" if "okhttp" in ua.lower() or "Android" in ua else "iPad・ブラウザ" if "Mozilla" in ua else (ua[:20] or "不明")
+                if "night_method" in b:
+                    v, old = b["night_method"], conf.get("night_method")
+                    if v not in ("auto", "stop"):
+                        return self._ok({"error": "夜の沸き上げの減らし方が正しくありません"}, 400)
+                    if old == "stop" and v == "auto" and not nm_ok:
+                        log(f"「夜は止める」をやめる変更を断りました（{who}・{ip}：確かめる画面を通っていません）")
+                        return self._ok({"error": "「夜は止める」のままにしました。変えるときは、アプリを新しい版に更新して、確かめる画面で「変える」を押してください"}, 400)
+                    if old != v:
+                        # あとで「いつ・どこから変わったか」を画面で見られるように残す（サーバーの記録は古いものから消えるため）
+                        conf["night_method_changed"] = {"at": int(time.time()), "from": old, "to": v, "who": who, "ip": ip}
                 changes = []
                 for k, v in b.items():
                     if k in allowed:
@@ -5345,9 +5412,7 @@ class Api(BaseHTTPRequestHandler):
                 save_json(CONF_PATH, conf)
             eco_caps["set"] = None
             # 何がどう変わったか、どこから変えたか（あとで「勝手に変わった」を調べられるように）
-            ua = self.headers.get("User-Agent", "")
-            who = "Android" if "okhttp" in ua.lower() or "Android" in ua else "iPad・ブラウザ" if "Mozilla" in ua else (ua[:20] or "不明")
-            log("設定を変えました（" + who + f"・{self.client_address[0]}）：" + ("、".join(changes) if changes else "変更なし"))
+            log("設定を変えました（" + who + f"・{ip}）：" + ("、".join(changes) if changes else "変更なし"))
             wake.set()
             res = public_state()
             ignored = [k for k in b if k not in allowed]

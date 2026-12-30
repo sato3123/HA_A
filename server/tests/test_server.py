@@ -294,6 +294,109 @@ class TestGuard(SolarTestBase):
             m["time"].time = real
 
 
+class TestGuardShort(SolarTestBase):
+    """お湯が足りなくなりそうなときは、買電が多くても沸かす"""
+
+    def setUp(self):
+        super().setUp()
+        m = self.m
+        self.keep = {k: m[k] for k in ("el", "predict_span", "learn_draw_ratio", "prep_tick", "eco_read", "read_surplus", "away_tick", "night_heat_tick", "run_plan")}
+        self.kconf = dict(m["conf"])
+        self.khot = m["energy"].get("hot")
+        self.kstate = dict(m["state"])
+        m["el"] = self.el = FakeEl()
+        m["energy"]["hot"] = []
+        m["conf"].update(eco_ip="192.168.1.20", eco_eoj="026B01", heat_guard=True, heat_guard_kw=3, hot_auto=False)
+        m["state"].update(prep=None, night_stop=False)
+        m["guard"].update(active=False, over=0, under=0, cool_until=0, mode=None, short=None, short_logged=0)
+        self.eco = {"heating": True, "manual": False, "can_manual": True, "remain": 300, "tank": 460}
+
+    def tearDown(self):
+        m = self.m
+        m.update(self.keep)
+        m["conf"].clear(); m["conf"].update(self.kconf)
+        m["state"].clear(); m["state"].update(self.kstate)
+        m["energy"]["hot"] = self.khot or []
+        m["guard"].update(active=False, over=0, under=0, cool_until=0, short=None)
+
+    def drop(self, a, b):
+        t = time.time()
+        self.m["energy"]["hot"] = [[t - 3000 + i * 300, a + (b - a) * i / 10] for i in range(11)]
+
+    def test_hot_short_reasons(self):
+        m, eco = self.m, self.eco
+        self.assertIsNone(m["hot_short"](eco))
+        self.assertIsNone(m["hot_short"]({"remain": None, "tank": 460}))
+        self.assertIn("残り", m["hot_short"](dict(eco, remain=80)))
+        # この1時間に 150L 使って残り 200L → あと1時間で足りなくなる
+        self.drop(350, 200)
+        self.assertIn("この1時間", m["hot_short"](dict(eco, remain=200)))
+        # 残りがたっぷりなら、同じだけ使っても足りる
+        self.drop(450, 300)
+        self.assertIsNone(m["hot_short"](eco))
+        # 値の小さなゆれは、使ったとは数えない
+        t = time.time()
+        m["energy"]["hot"] = [[t - 3000 + i * 60, 130 + (i % 2) * 5] for i in range(50)]
+        self.assertIsNone(m["hot_short"](dict(eco, remain=130, heating=False)))
+        # 予想より少ない（お湯の量の自動のとき）
+        m["energy"]["hot"] = []
+        m["predict_span"] = lambda d, a, b: {"liters": 250}
+        m["learn_draw_ratio"] = lambda: {"r": 1.0}
+        self.assertIsNone(m["hot_short"](dict(eco, remain=200)))
+        m["conf"]["hot_auto"] = True
+        self.assertIn("予想", m["hot_short"](dict(eco, remain=200)))
+        self.assertIsNone(m["hot_short"](dict(eco, remain=260)))
+
+    def test_not_paused_while_short(self):
+        m = self.m
+        self.drop(350, 200)
+        self.eco["remain"] = 200
+        for _ in range(10):
+            m["guard_tick"](self.eco, -6000, 15)
+        self.assertFalse(m["guard"]["active"])
+        self.assertEqual(self.el.sent, [])
+        self.assertTrue(m["guard_public"]()["short"])
+        self.assertTrue(any("足りなくなりそう" in x["text"] for x in m["auto_now"]()))
+
+    def test_resumes_when_short_during_pause(self):
+        m = self.m
+        for _ in range(5):
+            m["guard_tick"](self.eco, -5000, 15)
+        self.assertTrue(m["guard"]["active"])
+        # 止めているあいだに「夜は止める」になっていても、足りなければ自動に戻す
+        m["state"]["night_stop"] = True
+        self.drop(300, 170)
+        self.eco.update(remain=170, heating=False)
+        m["guard_tick"](self.eco, -5000, 15)
+        self.assertFalse(m["guard"]["active"])
+        self.assertEqual(self.el.sent[-1][2:], (0xB0, b"\x41"))
+        self.assertFalse(m["state"]["night_stop"])
+        # 買電が多いままでも、また止めない
+        self.eco["heating"] = True
+        n = len(self.el.sent)
+        for _ in range(10):
+            m["guard_tick"](self.eco, -5000, 15)
+        self.assertEqual(len(self.el.sent), n)
+
+    def test_prep_is_watched_while_paused(self):
+        """一時停止のあいだも夕方の準備を見張る（以前は tick が先に戻っていて、沸かし始められなかった）"""
+        m = self.m
+        called = []
+        m["eco_read"] = lambda: self.eco
+        m["read_surplus"] = lambda: (-5000, "test")
+        m["away_tick"] = lambda eco: False
+        m["night_heat_tick"] = lambda eco, now: None
+        m["run_plan"] = lambda manual=False: None
+        m["prep_tick"] = lambda eco, now: called.append(1)
+        m["conf"].update(enabled=True)
+        m["guard"].update(active=True, since=time.time(), mode=b"\x41", buy_before=5000, eco_w=1500, last_pause=time.time())
+        self.eco["heating"] = False
+        m["tick"]()
+        self.assertEqual(called, [1])
+        self.assertTrue(m["guard"]["active"])
+        self.assertIn("一時停止", m["state"]["status"])
+
+
 class TestHourlyFill(SolarTestBase):
     def test_200v_fills_and_100v_not_double(self):
         m = self.m
@@ -849,6 +952,28 @@ class TestConfigSave(unittest.TestCase):
             if saved.get(k) != want:
                 failed.append(f"{k}: ファイルには {saved.get(k)!r}")
         self.assertEqual(failed, [])
+
+    def test_night_stop_is_not_changed_without_confirmation(self):
+        m = self.m
+        cur = lambda: self.req("GET", "/status")[1]["config"]
+        self.req("POST", "/config", {"night_method": "stop"})
+        # 確かめていない変更（古い版のアプリなど）は断る
+        code, res = self.req("POST", "/config", {"night_method": "auto"})
+        self.assertEqual(code, 400)
+        self.assertIn("夜は止める", res["error"])
+        self.assertEqual(cur()["night_method"], "stop")
+        # ほかの設定を変えても変わらない
+        self.req("POST", "/config", {"shift": True, "start_hour": 10, "enabled": False})
+        self.assertEqual(cur()["night_method"], "stop")
+        # 確かめた変更は受け付け、いつ・どこから変わったかを残す
+        code, res = self.req("POST", "/config", {"night_method": "auto", "night_method_confirm": True})
+        self.assertEqual(code, 200)
+        self.assertNotIn("ignored", res)
+        c = cur()
+        self.assertEqual((c["night_method"], c["night_method_changed"]["from"], c["night_method_changed"]["to"]), ("auto", "stop", "auto"))
+        self.assertNotIn("night_method_confirm", c)
+        self.assertEqual(self.req("POST", "/config", {"night_method": "x"})[0], 400)
+        self.assertEqual(self.req("POST", "/config", {"night_method": "stop"})[0], 200)
 
     def test_rejected_values_report_errors(self):
         for k, bad in (("ss_aircon_entities", ["light.x"]), ("el_rescue_ips", ["8.8.8.8"]), ("demand_notify", ["mail.x"]),

@@ -207,7 +207,7 @@ fun SelfSuffSettings(vm: MainViewModel) {
         OptionCard("⛅ くもりの日も、昼に沸かせる分だけ夜の沸き上げを減らす", "晴れない予報の日でも、日射量の予報から昼に沸かせる割合（30%以上）を見積もり、その分だけ夜の沸き上げを減らします。" +
             "「夜の沸き上げの減らし方」が「夜は止める」のときに働きます。足りなければ夕方の準備で沸かします。",
             conf.bool("ss_partial"), { vm.setServerConf("ss_partial", it) }) {
-            if (conf["night_method"] != "stop") {
+            if (conf["night_method"] == "auto") {
                 Text("いまは「夜は止める」になっていないため、働きません（「電気・お湯 → お湯と太陽光」の設定で選べます）。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }

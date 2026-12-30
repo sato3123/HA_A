@@ -4062,7 +4062,7 @@
     const g = j.heat_guard || {};
     const lateRow = c.night_method === "stop" ? `<label class="row" style="margin-top:6px"><span class="rt">🌙 夜の沸き上げは、できるだけ朝に近い時刻にする<div class="sub">沸かしたお湯が朝までに冷める分（外気との温度差に比例）と、その時刻の電気料金・外気温での効率から、いちばん安い開始時刻を選びます（差が1円以内なら遅いほう）。</div></span>
       <input type="checkbox" data-set="nightLate" ${c.night_late !== false ? "checked" : ""}></label>` : "";
-    let h = lateRow + `<label class="row" style="margin-top:6px"><span class="rt">⏸ 買電が多いときはお湯を沸かさない<div class="sub">買電が目安（${g.level_kw != null ? g.level_kw + "kW・" + esc(g.level_how || "") : "自動"}）以上か、30分の電力が注意の値を超えそうなときは沸き上げを一時停止し、下がったら戻します（最長1時間・お湯が20%未満なら止めません）。目安は Android 版で変えられます。${g.active ? `<br><b>いま一時停止中（${esc(g.reason)}）</b>` : ""}</div></span>
+    let h = lateRow + `<label class="row" style="margin-top:6px"><span class="rt">⏸ 買電が多いときはお湯を沸かさない<div class="sub">買電が目安（${g.level_kw != null ? g.level_kw + "kW・" + esc(g.level_how || "") : "自動"}）以上か、30分の電力が注意の値を超えそうなときは沸き上げを一時停止し、下がったら戻します（最長1時間）。お湯が足りなくなりそうなとき（残り20%未満・この1時間にたくさん使った・これから3時間に使う予想より少ない）は、買電が多くても沸かします。目安は Android 版で変えられます。${g.active ? `<br><b>いま一時停止中（${esc(g.reason)}）</b>` : ""}</div></span>
       <input type="checkbox" data-set="heatGuard" ${c.heat_guard !== false ? "checked" : ""}></label>`;
     h += `<label class="row" style="margin-top:6px"><span class="rt">お湯の量を過去の使用量から自動で決める<div class="sub">直近4週間の同じ種類の日（平日／土日祝）から夜に使う量を予想し、夕方までに「予想＋余裕」を用意します。足りなければ間に合う時刻から沸かします。</div></span>
       <input type="checkbox" data-set="hotAuto" ${c.hot_auto ? "checked" : ""}></label>`;

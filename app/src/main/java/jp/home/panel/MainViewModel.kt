@@ -3193,6 +3193,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** サーバーの設定（夜の沸き上げの減らし方など）。キー → 値 */
     val serverConf = MutableStateFlow<Map<String, Any?>>(emptyMap())
 
+    private val confMutex = Mutex()
+
+    /** 送る内容。「夜は止める」をやめる変更は、画面で確かめたしるしを付ける（しるしが無いとサーバーが断る） */
+    private fun confBody(values: Map<String, Any>): JSONObject = JSONObject().apply {
+        values.forEach { (k, v) -> put(k, v) }
+        if (values["night_method"] == "auto") put("night_method_confirm", true)
+    }
+
     fun setServerConf(key: String, value: Any) = viewModelScope.launch {
         val before = serverConf.value
         serverConf.value = before + (key to value)
@@ -3200,7 +3208,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         confChangedAt[key] = System.currentTimeMillis()
         saveStatus.value = SaveStatus(SaveStatus.SAVING)
         // 保存できなかったら、画面の表示も元に戻す（保存できたように見えないように）
-        if (!serverPost("/config", JSONObject().put(key, value))) {
+        // 続けて押したときに、前の値があとから届いて上書きしないように、1つずつ順番に送る
+        val saved = confMutex.withLock { serverPost("/config", confBody(mapOf(key to value))) }
+        if (!saved) {
             if (serverConf.value[key] == value) {
                 serverConf.value = if (before.containsKey(key)) serverConf.value + (key to before[key]) else serverConf.value - key
             }
@@ -3237,9 +3247,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val diff = changedServerKeys.filter { (k, v) -> !same(conf.opt(k), v) }
             if (diff.isNotEmpty()) {
-                val body = JSONObject()
-                diff.forEach { (k, v) -> body.put(k, v) }
-                if (!serverPost("/config", body)) {
+                if (!confMutex.withLock { serverPost("/config", confBody(diff)) }) {
                     saveStatus.value = SaveStatus(SaveStatus.ERROR, msg = shServerMsg.value ?: "サーバーに保存できませんでした")
                     return@launch
                 }

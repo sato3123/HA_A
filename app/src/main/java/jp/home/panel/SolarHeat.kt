@@ -182,14 +182,32 @@ fun SolarHeatSettings(vm: MainViewModel) {
 
             // 夜の沸き上げの減らし方（サーバー）
             val sc by vm.serverConf.collectAsState()
-            val method = sc["night_method"] as? String ?: "auto"
+            // サーバーからまだ読めていないときは、どちらも選んでいない表示にする（「機能で減らす」に変わったように見えないように）
+            val method = sc["night_method"] as? String
+            var askAuto by remember { mutableStateOf(false) }
             Text("夜の沸き上げの減らし方", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = method == "stop", onClick = { vm.setServerConf("night_method", "stop") }, label = { Text("夜は止める（おすすめ）") }, colors = chipColors)
-                FilterChip(selected = method == "auto", onClick = { vm.setServerConf("night_method", "auto") }, label = { Text("エコキュートの機能で減らす") }, colors = chipColors)
+                FilterChip(selected = method == "auto", onClick = { if (method == "stop") askAuto = true else if (method != null) vm.setServerConf("night_method", "auto") }, label = { Text("エコキュートの機能で減らす") }, colors = chipColors)
+            }
+            if (askAuto) {
+                AlertDialog(
+                    onDismissRequest = { askAuto = false },
+                    title = { Text("「夜は止める」をやめますか？") },
+                    text = { Text("夜の沸き上げの減らし方を「エコキュートの機能で減らす」に変えます。家じゅうの端末で同じ設定になります。") },
+                    confirmButton = { TextButton(onClick = { askAuto = false; vm.setServerConf("night_method", "auto") }) { Text("変える") } },
+                    dismissButton = { TextButton(onClick = { askAuto = false }) { Text("夜は止めるのまま") } },
+                )
+            }
+            (sc["night_method_changed"] as? org.json.JSONObject)?.let { c ->
+                val t = java.time.Instant.ofEpochSecond(c.optLong("at")).atZone(java.time.ZoneId.of("Asia/Tokyo"))
+                val nm = { k: String -> if (c.optString(k) == "stop") "夜は止める" else "エコキュートの機能で減らす" }
+                Text("最後に変わったとき：${t.monthValue}/${t.dayOfMonth} ${t.hour}:${String.format("%02d", t.minute)}　${nm("from")} → ${nm("to")}（${c.optString("who")}・${c.optString("ip")}）",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
-                if (method == "stop") "翌日が晴れの予報のとき、サーバーが夜の沸き上げを止め（手動沸き上げ停止）、昼に余った電気で沸かします。夕方は自動に戻さず止めたままにし（夕方の高い電気で沸かさないため）、毎日の設定で「今夜は沸かす」と決めたら夜の沸き上げの時刻（23時など）に自動へ戻します。" +
+                if (method == null) "家のサーバーから、いまの設定を読んでいます…"
+                else if (method == "stop") "翌日が晴れの予報のとき、サーバーが夜の沸き上げを止め（手動沸き上げ停止）、昼に余った電気で沸かします。夕方は自動に戻さず止めたままにし（夕方の高い電気で沸かさないため）、毎日の設定で「今夜は沸かす」と決めたら夜の沸き上げの時刻（23時など）に自動へ戻します。" +
                     "お湯切れを防ぐため、夜中に残りが減りすぎたら止めるのをやめ、昼の終わる2時間前にまだ少なければ売電が無くても沸かします。"
                 else "エネルギーシフト（夜の沸き上げを昼にずらす設定）を使います。使えない機種では、晴れの夜だけタンクの運転モードを「節約」にします。",
                 style = MaterialTheme.typography.bodySmall,

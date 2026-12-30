@@ -499,7 +499,7 @@ fun HeatGuardSettings(vm: MainViewModel) {
         Column(Modifier.weight(1f)) {
             Text("⏸️ 買電が多いときはお湯を沸かさない", style = MaterialTheme.typography.titleSmall)
             Text("買電が目安以上になったとき（または30分の電力が注意の値を超えそうなとき）に、エコキュートの沸き上げを一時停止し、下がったら元に戻します。" +
-                "夜の沸き上げにも効きます。お湯が少ないとき（20%未満）は止めず、止めるのは長くても1時間です。", style = MaterialTheme.typography.labelSmall)
+                "夜の沸き上げにも効きます。お湯が足りなくなりそうなとき（残り20%未満・この1時間にたくさん使った・これから3時間に使う予想より少ない）は、買電が多くても沸かします。止めるのは長くても1時間です。", style = MaterialTheme.typography.labelSmall)
         }
         Switch(checked = on, onCheckedChange = { vm.setServerConf("heat_guard", it) })
     }
