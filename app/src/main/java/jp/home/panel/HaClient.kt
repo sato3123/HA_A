@@ -23,6 +23,8 @@ data class Entity(
 ) {
     val domain: String get() = entityId.substringBefore('.')
     val name: String get() = attributes.optString("friendly_name", entityId)
+    /** Home Assistant の「グループ」（中の機器の一覧を持つ）か */
+    val isHaGroup: Boolean get() = attributes.optJSONArray("entity_id") != null
     val isOn: Boolean
         get() = state in setOf(
             "on", "open", "opening", "heat", "cool", "auto", "heat_cool", "dry", "fan_only", "cleaning", "unlocked", "playing", "paused", "idle", "buffering",

@@ -224,12 +224,23 @@ fun AwayDialog(vm: MainViewModel, onDismiss: () -> Unit) {
 
 private val GROUP_DOMAINS = setOf("switch", "light", "fan", "input_boolean", "climate", "media_player", "cover", "humidifier")
 
+/** 種類で選べるもの：(domain, アイコン, ボタンの名前, 初めの操作) */
+private data class GroupKind(val domain: String, val icon: String, val label: String, val action: String)
+private val GROUP_KINDS = listOf(
+    GroupKind("light", "💡", "すべての照明", "toggle"),
+    GroupKind("climate", "❄️", "すべてのエアコン", "off"),
+    GroupKind("cover", "🪟", "すべてのカーテン", "toggle"),
+    GroupKind("fan", "🌀", "すべてのファン", "toggle"),
+    GroupKind("media_player", "📺", "すべてのテレビ・音響", "off"),
+)
+
 /** ホーム画面：まとめて操作のボタン */
 @Composable
 fun GroupButtons(vm: MainViewModel, compact: Boolean) {
     val server by vm.shServer.collectAsState()
     val groups by vm.groups.collectAsState()
     val msg by vm.groupMsg.collectAsState()
+    val all by vm.allEntities.collectAsState()
     if (server.isBlank()) return
     var edit by remember { mutableStateOf<MainViewModel.DeviceGroup?>(null) }
     var confirm by remember { mutableStateOf<MainViewModel.DeviceGroup?>(null) }
@@ -238,11 +249,14 @@ fun GroupButtons(vm: MainViewModel, compact: Boolean) {
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text((g.icon.ifBlank { "🔘" }) + " " + g.name) },
-            text = { Text("${g.entities.size}台の機器をまとめて操作します。") },
+            text = {
+                val ms = g.members(all)
+                Text("${ms.size}台の機器をまとめて操作します（いま ${ms.count { it.isOn }}台が${if (g.kind == "cover") "開いています" else "ついています"}）。")
+            },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { vm.runGroup(g, "on"); confirm = null }) { Text("まとめてつける") }
-                    TextButton(onClick = { vm.runGroup(g, "off"); confirm = null }) { Text("まとめて消す") }
+                    TextButton(onClick = { vm.runGroup(g, "on"); confirm = null }) { Text(if (g.kind == "cover") "全部開ける" else "全部つける") }
+                    TextButton(onClick = { vm.runGroup(g, "off"); confirm = null }) { Text(if (g.kind == "cover") "全部閉める" else "全部消す") }
                 }
             },
             dismissButton = {
@@ -258,9 +272,16 @@ fun GroupButtons(vm: MainViewModel, compact: Boolean) {
             groups.forEach { g ->
                 // タップ：ボタンの設定どおり（つける／消す）。もう一方や編集は「…」から
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { vm.runGroup(g) }) {
-                        Text((g.icon.ifBlank { if (g.action == "on") "💡" else "⏻" }) + " " + g.name, fontSize = if (compact) 13.sp else 15.sp)
+                    val toggle = g.action == "toggle"
+                    val ms = g.members(all)
+                    val onN = ms.count { it.isOn }
+                    val label: @Composable () -> Unit = {
+                        Text((g.icon.ifBlank { if (g.action == "on") "💡" else "⏻" }) + " " + g.name + (if (toggle && ms.isNotEmpty()) "　$onN/${ms.size}" else ""),
+                            fontSize = if (compact) 13.sp else 15.sp)
                     }
+                    // 切り替えのボタン：1台でもついていれば色つき（押すと全部消す）、全部消えていれば枠だけ（押すと全部つける）
+                    val tap = { vm.runGroup(g, if (toggle) (if (onN > 0) "off" else "on") else g.action); Unit }
+                    if (toggle && onN > 0) androidx.compose.material3.Button(onClick = tap) { label() } else OutlinedButton(onClick = tap) { label() }
                     TextButton(onClick = { confirm = g }) { Text("…") }
                 }
             }
@@ -280,33 +301,60 @@ private fun GroupEditor(vm: MainViewModel, g0: MainViewModel.DeviceGroup, onDism
     var icon by remember { mutableStateOf(g0.icon) }
     var action by remember { mutableStateOf(g0.action) }
     var picked by remember { mutableStateOf(g0.entities.toSet()) }
+    var kind by remember { mutableStateOf(g0.kind) }
+    var exclude by remember { mutableStateOf(g0.exclude.toSet()) }
+    val isPicked = { e: Entity -> if (kind.isBlank()) e.entityId in picked else e.entityId !in exclude }
     var q by remember { mutableStateOf("") }
     val chip = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary)
-    val cands = all.filter { it.domain in GROUP_DOMAINS }
-        .filter { q.isBlank() || it.name.contains(q, true) || it.entityId.contains(q, true) || vm.roomNameOf(it.entityId)?.contains(q) == true || it.entityId in picked }
-        .sortedWith(compareBy({ it.entityId !in picked }, { vm.roomNameOf(it.entityId) ?: "￿" }, { it.domain }, { it.name }))
+    val cands = all.filter { if (kind.isBlank()) it.domain in GROUP_DOMAINS else it.domain == kind && !it.isHaGroup }
+        .filter { q.isBlank() || it.name.contains(q, true) || it.entityId.contains(q, true) || vm.roomNameOf(it.entityId)?.contains(q) == true || (kind.isBlank() && it.entityId in picked) }
+        .sortedWith(compareBy({ kind.isBlank() && it.entityId !in picked }, { vm.roomNameOf(it.entityId) ?: "￿" }, { it.domain }, { it.name }))
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (g0.name.isBlank()) "まとめて操作のボタンを作る" else "「${g0.name}」を編集") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 小さい画面でも全部に届くように、ダイアログ全体を動かせるようにする
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("操作する機器", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GROUP_KINDS.filter { k -> k.domain == kind || all.any { it.domain == k.domain } }.forEach { k ->
+                        FilterChip(selected = kind == k.domain, onClick = {
+                            // 名前・アイコンは、まだ自分で決めていないときだけ入れる
+                            if (name.isBlank() || GROUP_KINDS.any { it.label == name }) { name = k.label; icon = k.icon; action = k.action }
+                            if (kind != k.domain) exclude = emptySet()
+                            kind = k.domain; q = ""
+                        }, label = { Text("${k.icon} ${k.label}") }, colors = chip)
+                    }
+                    FilterChip(selected = kind.isBlank(), onClick = { kind = "" }, label = { Text("機器を選ぶ") }, colors = chip)
+                }
+                if (kind.isNotBlank()) Text("あとから増えた機器も自動で入ります。操作したくない機器は、下の一覧でチェックを外してください。", style = MaterialTheme.typography.labelSmall)
                 OutlinedTextField(name, { name = it.take(30) }, label = { Text("ボタンの名前（例：おやすみ・出かける）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("", "🌙", "🚪", "💡", "⏻", "📺", "❄️").forEach { ic ->
+                    listOf("", "🌙", "🚪", "💡", "⏻", "📺", "❄️", "🪟", "🌀").forEach { ic ->
                         FilterChip(selected = icon == ic, onClick = { icon = ic }, label = { Text(ic.ifBlank { "なし" }) }, colors = chip)
                     }
                 }
                 Text("タップしたときの操作", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = action == "off", onClick = { action = "off" }, label = { Text("まとめて消す") }, colors = chip)
-                    FilterChip(selected = action == "on", onClick = { action = "on" }, label = { Text("まとめてつける") }, colors = chip)
+                    val cover = kind == "cover"
+                    FilterChip(selected = action == "toggle", onClick = { action = "toggle" }, label = { Text(if (cover) "切り替え（開ける／閉める）" else "切り替え（つける／消す）") }, colors = chip)
+                    FilterChip(selected = action == "off", onClick = { action = "off" }, label = { Text(if (cover) "全部閉める" else "全部消す") }, colors = chip)
+                    FilterChip(selected = action == "on", onClick = { action = "on" }, label = { Text(if (cover) "全部開ける" else "全部つける") }, colors = chip)
                 }
-                Text("機器（${picked.size}台を選択中）", style = MaterialTheme.typography.labelLarge)
-                OutlinedTextField(q, { q = it }, label = { Text("さがす") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                if (action == "toggle") Text(if (kind == "cover") "1つでも開いていれば全部閉め、全部閉まっていれば全部開けます。" else "1台でもついていれば全部消し、全部消えていれば全部つけます。", style = MaterialTheme.typography.labelSmall)
+                Text("機器（${if (kind.isBlank()) picked.size else all.count { it.domain == kind && !it.isHaGroup && it.entityId !in exclude }}台を選択中）", style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(q, { q = it }, label = { Text("さがす（名前・部屋）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (q.isNotBlank() && cands.isNotEmpty()) TextButton(onClick = {
+                    val ids = cands.map { it.entityId }.toSet()
+                    if (kind.isBlank()) picked = picked + ids else exclude = exclude - ids
+                }) { Text("出ている${cands.size}台をぜんぶ選ぶ") }
+                Column {
                     cands.forEach { e ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = e.entityId in picked, onCheckedChange = { c -> picked = if (c) picked + e.entityId else picked - e.entityId })
+                            Checkbox(checked = isPicked(e), onCheckedChange = { c ->
+                                if (kind.isBlank()) picked = if (c) picked + e.entityId else picked - e.entityId
+                                else exclude = if (c) exclude - e.entityId else exclude + e.entityId
+                            })
                             Text(withRoom(vm.roomNameOf(e.entityId), e.name) + "（" + e.state + "）" + if (isEchonetEntity(e.entityId)) "・ECHONET Lite" else "",
                                 style = MaterialTheme.typography.bodySmall)
                         }
@@ -316,8 +364,9 @@ private fun GroupEditor(vm: MainViewModel, g0: MainViewModel.DeviceGroup, onDism
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && picked.isNotEmpty(), onClick = {
-                val g = g0.copy(name = name.trim(), icon = icon, action = action, entities = picked.toList())
+            TextButton(enabled = name.isNotBlank() && (kind.isNotBlank() || picked.isNotEmpty()), onClick = {
+                val g = g0.copy(name = name.trim(), icon = icon, action = action, entities = if (kind.isBlank()) picked.toList() else emptyList(),
+                    kind = kind, exclude = if (kind.isBlank()) emptyList() else exclude.toList())
                 vm.saveGroups(if (groups.any { it.id == g.id }) groups.map { if (it.id == g.id) g else it } else groups + g)
                 onDismiss()
             }) { Text("保存") }

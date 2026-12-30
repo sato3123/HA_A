@@ -843,20 +843,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ================= まとめて操作（ボタン1つで、いくつもの機器をつける・消す。サーバーが同時に送る） =================
-    data class DeviceGroup(val id: String, val name: String, val icon: String, val action: String, val entities: List<String>)
+    /** kind：「すべての照明」のように種類で選ぶとき（light など）。そのときは entities を使わず、exclude の機器だけ除く */
+    data class DeviceGroup(
+        val id: String, val name: String, val icon: String, val action: String, val entities: List<String>,
+        val kind: String = "", val exclude: List<String> = emptyList(),
+    ) {
+        /** いまある機器のうち、このボタンの対象（サーバーの group_members と同じ決め方） */
+        fun members(all: List<Entity>): List<Entity> =
+            if (kind.isBlank()) all.filter { it.entityId in entities }
+            else all.filter { it.domain == kind && it.entityId !in exclude && !it.unavailable && !it.isHaGroup }
+    }
 
     val groups = MutableStateFlow<List<DeviceGroup>>(emptyList())
     val groupMsg = MutableStateFlow<String?>(null)
 
     private fun parseGroups(a: JSONArray?) = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }.map { g ->
         val es = g.optJSONArray("entities") ?: JSONArray()
-        DeviceGroup(g.optString("id"), g.optString("name"), g.optString("icon"), g.optString("action", "off"), (0 until es.length()).map { es.optString(it) })
+        val ex = g.optJSONArray("exclude") ?: JSONArray()
+        DeviceGroup(g.optString("id"), g.optString("name"), g.optString("icon"), g.optString("action", "off"), (0 until es.length()).map { es.optString(it) },
+            g.optString("kind"), (0 until ex.length()).map { ex.optString(it) })
     }
 
     fun saveGroups(list: List<DeviceGroup>) = viewModelScope.launch {
         val a = JSONArray()
         list.forEach { g ->
-            a.put(JSONObject().put("id", g.id).put("name", g.name).put("icon", g.icon).put("action", g.action).put("entities", JSONArray(g.entities)))
+            a.put(JSONObject().put("id", g.id).put("name", g.name).put("icon", g.icon).put("action", g.action).put("entities", JSONArray(g.entities))
+                .put("kind", g.kind).put("exclude", JSONArray(g.exclude)))
         }
         groups.value = list
         serverPost("/config", JSONObject().put("groups", a))
@@ -866,8 +878,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         groupMsg.value = "${g.name}：送っています…"
         try {
             val r = serverCall("/groups/run", JSONObject().put("id", g.id).put("action", action))
+            val done = r.optString("action", action)
             groupMsg.value = r.optString("error").takeIf { it.isNotBlank() }
-                ?: ("${g.name}：${r.optInt("done")}台を${if (action == "on") "つけ" else "消し"}ました" +
+                ?: ("${g.name}：${r.optInt("done")}台を${groupVerb(g, done == "on")}ました" +
                     (r.optJSONArray("failed")?.takeIf { it.length() > 0 }?.let { "（できなかった：${it.length()}台）" } ?: ""))
             delay(1500)
             reloadStatesQuiet()
@@ -879,6 +892,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         delay(6000)
         groupMsg.value = null
     }
+
+    private fun groupVerb(g: DeviceGroup, on: Boolean) = if (g.kind == "cover") (if (on) "開け" else "閉め") else (if (on) "つけ" else "消し")
 
     private suspend fun reloadStatesQuiet() { runCatching { client?.reloadStates() } }
 

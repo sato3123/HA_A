@@ -676,6 +676,7 @@
 
   function renderEntities() {
     renderSimple();
+    renderGroups(); // 「3/8」の台数を、機器の状態に合わせる
     const grid = $("#grid");
     if (!grid) return;
     const list = shownEntities();
@@ -3911,10 +3912,27 @@
     const box = $("#groups");
     if (!box) return;
     const gs = (S.solar && S.solar.config && S.solar.config.groups) || [];
-    if (!gs.length) { box.innerHTML = ""; return; }
-    box.innerHTML = `<div class="brow groups">${gs.map((g) => `<button class="btn outline" data-set="groupRun" data-id="${esc(g.id)}" data-act="${esc(g.action)}">${esc(g.icon || (g.action === "on" ? "💡" : "⏻"))} ${esc(g.name)}</button>
-      <button class="tbtn" data-set="groupRun" data-id="${esc(g.id)}" data-act="${g.action === "on" ? "off" : "on"}" title="反対の操作">${g.action === "on" ? "消す" : "つける"}</button>`).join("")}
+    if (!gs.length) { box._h = ""; box.innerHTML = ""; return; }
+    const word = (g, on) => (g.kind === "cover" ? (on ? "開ける" : "閉める") : on ? "つける" : "消す");
+    const html = `<div class="brow groups">${gs.map((g) => {
+      const icon = esc(g.icon || (g.action === "on" ? "💡" : "⏻"));
+      if (g.action === "toggle") {
+        // 切り替え：1台でもついていれば色つき（押すと全部消す）、全部消えていれば枠だけ（押すと全部つける）
+        const ms = groupMembers(g), n = ms.filter(isOn).length;
+        return `<button class="btn${n ? "" : " outline"}" data-set="groupRun" data-id="${esc(g.id)}" data-act="${n ? "off" : "on"}">${icon} ${esc(g.name)}${ms.length ? `　${n}/${ms.length}` : ""}</button>
+      ${n && n < ms.length ? `<button class="tbtn" data-set="groupRun" data-id="${esc(g.id)}" data-act="on">全部${word(g, true)}</button>` : ""}`;
+      }
+      return `<button class="btn outline" data-set="groupRun" data-id="${esc(g.id)}" data-act="${esc(g.action)}">${icon} ${esc(g.name)}</button>
+      <button class="tbtn" data-set="groupRun" data-id="${esc(g.id)}" data-act="${g.action === "on" ? "off" : "on"}" title="反対の操作">${word(g, g.action !== "on")}</button>`;
+    }).join("")}
       ${S.groupMsg ? `<span class="note">${esc(S.groupMsg)}</span>` : ""}</div>`;
+    if (box._h !== html) { box._h = html; box.innerHTML = html; }
+  }
+  // このボタンの対象のうち、いま状態がわかる機器（種類で選んだボタンは、いまある機器から決める。サーバーの group_members と同じ決め方）
+  function groupMembers(g) {
+    const all = Object.values((S.ha && S.ha.states) || {});
+    if (!g.kind) return all.filter((e) => (g.entities || []).includes(e.entity_id));
+    return all.filter((e) => dom(e) === g.kind && !(g.exclude || []).includes(e.entity_id) && e.state !== "unavailable" && !Array.isArray((e.attributes || {}).entity_id));
   }
   async function runGroup(id, action) {
     const g = ((S.solar && S.solar.config && S.solar.config.groups) || []).find((x) => x.id === id);
@@ -3922,7 +3940,7 @@
     S.groupMsg = `${g.name}：送っています…`; renderGroups();
     try {
       const r = await solarApi("/groups/run", { id, action });
-      S.groupMsg = r.error || `${g.name}：${r.done}台を${action === "on" ? "つけ" : "消し"}ました${r.failed && r.failed.length ? `（できなかった：${r.failed.length}台）` : ""}`;
+      S.groupMsg = r.error || `${g.name}：${r.done}台を${g.kind === "cover" ? (action === "on" ? "開け" : "閉め") : action === "on" ? "つけ" : "消し"}ました${r.failed && r.failed.length ? `（できなかった：${r.failed.length}台）` : ""}`;
     } catch (e) { S.groupMsg = `${g.name}：送れませんでした（${e.message}）`; }
     renderGroups();
     setTimeout(() => { S.groupMsg = null; renderGroups(); }, 6000);

@@ -4736,7 +4736,13 @@ def cost_summary_safe():
 GROUP_DOMAINS = ("switch", "light", "fan", "input_boolean", "climate", "media_player", "cover", "humidifier")
 
 
-def clean_groups(v):
+# 「すべての照明」のように、種類で選べるもの（スイッチは、冷蔵庫などのコンセントも入ってしまうので選べない）
+GROUP_KINDS = ("light", "climate", "cover", "fan", "media_player")
+
+
+def clean_groups(v, old=None):
+    """old：いまの設定。種類（kind）を知らない古い版のアプリが保存し直しても、種類の設定が消えないようにする"""
+    prev = {g.get("id"): g for g in old or [] if isinstance(g, dict)}
     if not isinstance(v, list) or len(v) > 30:
         return None
     out = []
@@ -4747,13 +4753,42 @@ def clean_groups(v):
         if len(ents) > 60 or not all(re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", e) and e.split(".")[0] in GROUP_DOMAINS for e in ents):
             return None
         act = g.get("action") if g.get("action") in ("on", "off", "toggle") else "off"
-        out.append({"id": str(g.get("id") or uuid.uuid4().hex[:8])[:16], "name": str(g.get("name") or "まとめて")[:30],
-                    "icon": str(g.get("icon") or "")[:4], "action": act, "entities": ents})
+        o = {"id": str(g.get("id") or uuid.uuid4().hex[:8])[:16], "name": str(g.get("name") or "まとめて")[:30],
+             "icon": str(g.get("icon") or "")[:4], "action": act, "entities": ents}
+        src = g if "kind" in g else prev.get(g.get("id")) or {}
+        if src.get("kind"):
+            exc = [str(e) for e in src.get("exclude") or []]
+            if src["kind"] not in GROUP_KINDS or len(exc) > 200 or not all(re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", e) for e in exc):
+                return None
+            o.update(kind=src["kind"], exclude=exc, entities=[])
+        out.append(o)
+    return out
+
+
+def group_members(g, states=None):
+    """ボタンの対象の機器。種類で選んだボタンは、押したときにある機器から決める（あとから増えた機器も入る）。
+    つながっていない機器と、Home Assistant のグループ（中の機器を直接操作するので）は除く"""
+    kind = g.get("kind")
+    if not kind:
+        return list(g.get("entities") or [])
+    states = ha_req("GET", "/api/states") if states is None else states
+    exc = set(g.get("exclude") or [])
+    out = [s["entity_id"] for s in states or [] if s.get("entity_id", "").startswith(kind + ".") and s["entity_id"] not in exc
+           and s.get("state") != "unavailable" and not isinstance((s.get("attributes") or {}).get("entity_id"), list)]
+    out += [d["id"] for d in conf.get("el_devices") or [] if str(d.get("id", "")).startswith(kind + ".") and d["id"] not in exc and d["id"] not in out]
     return out
 
 
 def run_group(g, action):
     """ボタン1つで、いくつもの機器をまとめてつける・消す（同時に送る）"""
+    states = None
+    if g.get("kind") or action == "toggle":
+        states = ha_req("GET", "/api/states")
+    ents = group_members(g, states)
+    if action == "toggle":
+        # 1台でもついていれば全部消し、全部消えていればつける
+        st = {s.get("entity_id"): s.get("state") for s in states or []}
+        action = "off" if any(st.get(e) not in (None, "off", "closed", "unavailable", "unknown", "standby") for e in ents) else "on"
     if action not in ("on", "off"):
         action = "off"
     res = {}
@@ -4770,14 +4805,14 @@ def run_group(g, action):
             res[eid] = "ok"
         except Exception as e:
             res[eid] = str(e)[:80]
-    th = [threading.Thread(target=one, args=(e,), daemon=True) for e in g.get("entities") or []]
+    th = [threading.Thread(target=one, args=(e,), daemon=True) for e in ents]
     for t in th:
         t.start()
     for t in th:
         t.join(15)
-    ng = [e for e in g.get("entities") or [] if res.get(e) != "ok"]
+    ng = [e for e in ents if res.get(e) != "ok"]
     log(f"まとめて操作「{g.get('name')}」：{len(res) - len(ng)}台を{'つけ' if action == 'on' else '消し'}ました" + (f"（できなかった：{len(ng)}台）" if ng else ""))
-    return {"ok": not ng, "done": len(res) - len(ng), "failed": ng, "results": res}
+    return {"ok": not ng, "done": len(res) - len(ng), "failed": ng, "results": res, "action": action}
 
 
 def server_setup_info():
@@ -5304,7 +5339,7 @@ class Api(BaseHTTPRequestHandler):
                     if not str(r.get("entity", "")).startswith("climate.") or (r.get("source") and not str(r["source"]).startswith("sensor.")):
                         return self._ok({"error": "温度調整の設定が正しくありません"}, 400)
                 if "groups" in b:
-                    g = clean_groups(b["groups"])
+                    g = clean_groups(b["groups"], conf.get("groups"))
                     if g is None:
                         return self._ok({"error": "まとめて操作の設定が正しくありません"}, 400)
                     b["groups"] = g
@@ -5472,7 +5507,10 @@ class Api(BaseHTTPRequestHandler):
                 return self._ok({"error": "ボタンが見つかりません"})
             if not conf.get("ha_token"):
                 return self._ok({"error": "サーバーに Home Assistant の鍵が登録されていません"})
-            return self._ok(run_group(g, b.get("action") or g.get("action") or "off"))
+            try:
+                return self._ok(run_group(g, b.get("action") or g.get("action") or "off"))
+            except Exception as e:
+                return self._ok({"error": f"機器の一覧を読めませんでした（{e}）"})
         if p == "/timers/delete":
             with lock:
                 before = len(device_timers)

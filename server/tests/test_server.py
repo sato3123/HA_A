@@ -209,6 +209,57 @@ class TestGroups(SolarTestBase):
         self.assertEqual(g[0]["action"], "off")
 
 
+class TestKindGroups(SolarTestBase):
+    """「すべての照明」のように、種類で選ぶボタン"""
+
+    def setUp(self):
+        super().setUp()
+        m = self.m
+        self.keep = {k: m[k] for k in ("ha_req", "ha_call", "el_call")}
+        self.keep_el = m["conf"].get("el_devices")
+        self.sent = []
+        self.states = [{"entity_id": "light.a", "state": "on", "attributes": {}}, {"entity_id": "light.b", "state": "off", "attributes": {}},
+                       {"entity_id": "light.c", "state": "unavailable", "attributes": {}}, {"entity_id": "light.led", "state": "on", "attributes": {}},
+                       {"entity_id": "light.all", "state": "on", "attributes": {"entity_id": ["light.a", "light.led"]}},
+                       {"entity_id": "switch.fridge", "state": "on", "attributes": {}}, {"entity_id": "cover.x", "state": "closed", "attributes": {}}]
+        m["ha_req"] = lambda method, path, body=None: self.states
+        m["ha_call"] = lambda d, s, data: self.sent.append((s, data["entity_id"]))
+        m["el_call"] = lambda eid, s, data=None: self.sent.append((s, eid))
+        m["conf"]["el_devices"] = [{"id": "light.el_192_168_1_30_029001", "name": "廊下"}]
+
+    def tearDown(self):
+        self.m.update(self.keep)
+        self.m["conf"]["el_devices"] = self.keep_el
+
+    def test_members_and_toggle(self):
+        m = self.m
+        g = m["clean_groups"]([{"id": "g1", "name": "照明", "action": "toggle", "kind": "light", "exclude": ["light.led"], "entities": []}])[0]
+        el = "light.el_192_168_1_30_029001"
+        self.assertEqual(m["group_members"](g), ["light.a", "light.b", el])
+        # 1台ついている → 全部消す。冷蔵庫のスイッチ・外した照明・グループには送らない
+        r = m["run_group"](g, "toggle")
+        self.assertEqual((r["action"], r["done"]), ("off", 3))
+        self.assertEqual(sorted(self.sent), sorted([("turn_off", "light.a"), ("turn_off", "light.b"), ("turn_off", el)]))
+        # 全部消えている → 全部つける
+        self.sent.clear(); self.states[0]["state"] = "off"
+        self.assertEqual(m["run_group"](g, "toggle")["action"], "on")
+        # あとから増えた照明も入る
+        self.states.append({"entity_id": "light.new", "state": "off", "attributes": {}})
+        self.assertIn("light.new", m["group_members"](g))
+
+    def test_cover_and_validation(self):
+        m = self.m
+        cg = m["clean_groups"]
+        g = cg([{"id": "c", "name": "カーテン", "action": "toggle", "kind": "cover"}])[0]
+        self.assertEqual(m["run_group"](g, "toggle")["action"], "on")
+        self.assertEqual(self.sent, [("open_cover", "cover.x")])
+        self.assertIsNone(cg([{"kind": "switch"}]))
+        self.assertIsNone(cg([{"kind": "light", "exclude": ["x y"]}]))
+        # 古い版のアプリ（kind を知らない）が保存し直しても消えない。新しい版で種類をやめれば消える
+        self.assertEqual(cg([{"id": "c", "name": "カーテン", "action": "toggle", "entities": []}], [g])[0]["kind"], "cover")
+        self.assertNotIn("kind", cg([{"id": "c", "kind": "", "entities": ["cover.x"]}], [g])[0])
+
+
 class TestHotWater(SolarTestBase):
     def setUp(self):
         super().setUp()
