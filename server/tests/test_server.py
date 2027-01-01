@@ -209,6 +209,176 @@ class TestGroups(SolarTestBase):
         self.assertEqual(g[0]["action"], "off")
 
 
+class TestExternalPriority(SolarTestBase):
+    """リモコン・メーカーのアプリでの設定を優先する"""
+
+    def setUp(self):
+        super().setUp()
+        m = self.m
+        self.keep = {k: m[k] for k in ("el", "remain_pct", "hot_short", "run_plan", "read_surplus", "prep_tick", "night_heat_tick")}
+        self.kconf, self.kstate = dict(m["conf"]), dict(m["state"])
+        test = self
+
+        class El(FakeEl):
+            vals = {0xB0: 0x41, 0xB2: 0x42, 0xB6: 0x41, 0xC7: 0x42}
+
+            def setc(self, ip, eoj, epc, edt):
+                self.sent.append((epc, edt[0]))
+                if epc in self.vals:
+                    self.vals[epc] = edt[0]
+                return None
+
+            def get(self, ip, eoj, epcs, timeout=3):
+                if epcs == [0x9E] or epcs == [0xB3] or epcs == [0xEA]:
+                    return None
+                return {**{k: bytes([v]) for k, v in self.vals.items()}, 0xE1: test.remain.to_bytes(2, "big"), 0xE2: (460).to_bytes(2, "big")}
+        El.vals = dict(El.vals)
+        self.remain = 250
+        m["el"] = self.el = El()
+        m["hot_short"] = lambda eco, now=None: None
+        m["run_plan"] = lambda manual=False: self.fail("毎日の設定を送ってはいけない")
+        m["read_surplus"] = lambda: (-5000, "test")
+        m["conf"].update(eco_ip="192.168.1.20", eco_eoj="026B01", enabled=True, night_method="stop", shift=True, hot_auto=False,
+                         start_hour=9, end_hour=16, plan_hour=20, respect_external=True, heat_guard=True, away_until=0)
+        m["state"].update(ext=None, override=None, night_stop=False, night_pending=False, night_resume=False, night_heat=None, by_us=False, prep=None, away=None)
+        m["guard"].update(active=False, over=0, cool_until=0)
+        m["eco_read"]()
+
+    def tearDown(self):
+        m = self.m
+        m.update(self.keep)
+        m["conf"].clear(); m["conf"].update(self.kconf)
+        m["state"].clear(); m["state"].update(self.kstate)
+        m["guard"].update(active=False, over=0, cool_until=0)
+
+    def kind(self):
+        return (self.m["state"].get("override") or {}).get("kind")
+
+    def test_own_writes_are_not_external(self):
+        m = self.m
+        for v in (0x43, 0x42, 0x43, 0x41, 0x43):
+            m["eco_set"](0xB0, bytes([v]))
+            m["eco_read"]()
+            self.assertIsNone(self.kind(), hex(v))
+        # 反映が遅れても（しばらく前の値が読めても）、外からとはみなさない
+        m["eco_set"](0xB0, b"\x42")
+        self.el.vals[0xB0] = 0x43
+        m["eco_read"]()
+        self.assertIsNone(self.kind())
+        self.el.vals[0xB0] = 0x42
+        m["eco_read"]()
+        self.assertIsNone(self.kind())
+
+    def test_boost_on_remote_wins_then_night_stop_returns(self):
+        m = self.m
+        m["eco_set"](0xB0, b"\x43"); m["eco_read"]()
+        m["state"]["night_stop"] = True
+        self.el.vals.update({0xB0: 0x42, 0xB2: 0x41})   # リモコンで沸き増し
+        self.el.sent.clear()
+        for _ in range(8):
+            m["tick"]()
+        self.assertEqual(self.kind(), "boost")
+        self.assertEqual(self.el.sent, [], "買電が多くても、リモコンの沸き増しは止めない")
+        self.assertIn("優先", m["state"]["status"])
+        self.assertIn("沸き増し", m["auto_now"]()[0]["text"])
+        # 終わったら、休む前の「夜は止める」に戻す
+        self.el.vals.update({0xB0: 0x41, 0xB2: 0x42})
+        m["eco_read"]()
+        self.assertIsNone(self.kind())
+        self.assertEqual(self.el.sent, [(0xB0, 0x43)])
+        self.assertTrue(m["state"]["night_stop"])
+
+    def test_boost_stays_manual_after_finish(self):
+        m = self.m
+        self.el.vals.update({0xB0: 0x42, 0xB2: 0x42})
+        eco = m["eco_read"]()
+        t = datetime.now()
+        self.assertEqual(m["override_tick"](eco, t), "all")
+        self.assertEqual(m["override_tick"](eco, t + timedelta(minutes=20)), "all")
+        self.assertIsNone(m["override_tick"](eco, t + timedelta(minutes=31)))
+        self.assertEqual(self.el.sent, [(0xB0, 0x41)])
+
+    def test_stop_and_auto_on_remote(self):
+        m = self.m
+        self.el.vals[0xB0] = 0x43
+        eco = m["eco_read"]()
+        self.assertEqual(self.kind(), "stop")
+        self.assertEqual(m["override_tick"](eco, datetime.now() + timedelta(days=5)), "all", "戻されるまで続ける")
+        self.el.vals[0xB0] = 0x41
+        m["eco_read"]()
+        self.assertIsNone(self.kind())
+        self.assertEqual(self.el.sent, [])
+        # サーバーが夜を止めているときに、自動に戻された → 次の昼の始まりまで、止め直さない
+        m["eco_set"](0xB0, b"\x43"); m["eco_read"]()
+        self.el.vals[0xB0] = 0x41
+        m["override_detect"](dict(eco, b0=0x41), datetime(2027, 1, 1, 21, 0))
+        o = m["state"]["override"]
+        self.assertEqual((o["kind"], o["until"]), ("auto", datetime(2027, 1, 2, 9, 0).timestamp()))
+        self.assertIsNone(m["override_tick"](eco, datetime(2027, 1, 2, 9, 1)))
+
+    def test_our_heating_ended(self):
+        m = self.m
+        # 途中で終わった → 1時間だけ休む。足りなくなりそうなら、すぐ戻る
+        m["eco_set"](0xB0, b"\x42"); m["eco_read"]()
+        self.el.vals[0xB0] = 0x41
+        eco = m["eco_read"]()
+        self.assertEqual(self.kind(), "ended")
+        m["hot_short"] = lambda eco, now=None: "残り少ない"
+        self.assertIsNone(m["override_tick"](eco, datetime.now()))
+        # ほぼ満タンで終わった・アプリで始めた沸き増しが終わった → ふつうの終わり
+        self.remain = 440
+        m["eco_set"](0xB0, b"\x42"); m["eco_read"]()
+        self.el.vals[0xB0] = 0x41
+        m["eco_read"]()
+        self.assertIsNone(self.kind())
+        self.remain = 250
+        m["heat_control"]("start"); m["eco_read"]()
+        self.el.vals[0xB0] = 0x41
+        m["eco_read"]()
+        self.assertIsNone(self.kind())
+
+    def test_app_and_switch_off(self):
+        m = self.m
+        self.el.vals[0xB0] = 0x43
+        m["eco_read"]()
+        self.assertEqual(self.kind(), "stop")
+        m["heat_control"]("start"); m["eco_read"]()
+        self.assertIsNone(self.kind(), "アプリで押したら、アプリが優先")
+        self.el.vals[0xB0] = 0x43
+        m["eco_read"]()
+        m["override_end"]("test")
+        self.assertEqual(self.el.sent[-1], (0xB0, 0x41))
+        m["eco_read"]()
+        m["conf"]["respect_external"] = False
+        self.el.vals[0xB0] = 0x43
+        m["eco_read"]()
+        self.assertIsNone(self.kind())
+
+    def test_shift_and_tank(self):
+        m = self.m
+        m["conf"]["night_method"] = "auto"
+        self.el.vals[0xB6] = 0x43
+        eco = m["eco_read"]()
+        self.assertEqual(self.kind(), "tank")
+        self.assertEqual(m["override_tick"](eco, datetime.now()), "plan")
+        m["state"]["override"] = None
+        e = dict(eco, shift_raw=0x41)
+        m["override_detect"](e, datetime(2027, 1, 1, 21, 0))
+        self.assertEqual(self.kind(), "shift")
+        m["state"]["override"] = None
+        # 昼に「ずらす」が終わるのは、エコキュートがその日の分を終えただけかもしれない
+        m["override_detect"](dict(e, shift_raw=0x42), datetime(2027, 1, 2, 13, 0))
+        self.assertIsNone(self.kind())
+
+    def test_survives_restart(self):
+        m = self.m
+        self.assertIn("override", m["SAVE_KEYS"])
+        self.assertIn("ext", m["SAVE_KEYS"])
+        self.el.vals[0xB0] = 0x43
+        m["eco_read"]()
+        json.dumps({k: m["state"].get(k) for k in m["SAVE_KEYS"]})
+
+
 class TestRemote(SolarTestBase):
     """外出先からの操作（Home Assistant 経由の中継）"""
     AC = "climate.el_192_168_1_12_013001"
@@ -977,7 +1147,7 @@ CONFIG_SAMPLES = {
     "night_method": ("stop",), "stop_min_pct": (40,), "safety_hour": (5,), "safety_pct": (25,), "ensure_pct": (50,), "lat": (35.6,), "lon": (139.7,),
     "aiseg_url": ("http://192.168.1.216",), "aiseg_user": ("aiseg2",), "aiseg_password": ("pw-test",), "night_heat_pct": (60,),
     "hot_store_tomorrow": (False,), "hot_auto": (True,), "hot_margin_l": (120,), "prep_hour": (18,), "night_start_hour": (22,),
-    "heat_rate_lph": (150,), "heat_guard": (False,), "heat_guard_kw": (2.5,), "night_late": (False,), "night_end_hour": (6,), "tank_temp": (70,), "tank_temp_auto": (False,), "bath_early": (False,), "aiseg_to_ha": (False,),
+    "heat_rate_lph": (150,), "heat_guard": (False,), "respect_external": (False,), "heat_guard_kw": (2.5,), "night_late": (False,), "night_end_hour": (6,), "tank_temp": (70,), "tank_temp_auto": (False,), "bath_early": (False,), "aiseg_to_ha": (False,),
     "tank_loss_w_per_k": (1.2,), "night_late_tol_yen": (2.0,), "hot_temp_learn": (False,), "el_rescue": (False,), "el_rescue_min": (5,), "el_rescue_all": (True,), "el_rescue_repeat": (2,), "remote_enabled": (True,), "remote_eco": (True,), "remote_devices": ([{"id": "climate.el_192_168_1_12_013001", "name": "寝室"}],),
     "el_rescue_ips": (["192.168.1.30"],), "el_known_ips": (["192.168.1.12"],), "ha_token": ("token-test",),
     "climate_enabled": (True,), "climate_rules": ([{"entity": "climate.x", "enabled": True, "min": 20, "max": 26, "source": "sensor.t"}],),

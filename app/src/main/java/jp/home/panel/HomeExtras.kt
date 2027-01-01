@@ -546,6 +546,14 @@ fun HeatGuardSettings(vm: MainViewModel) {
     val chip = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
+            Text("🎛️ リモコンやメーカーのアプリでの設定を優先する", style = MaterialTheme.typography.titleSmall)
+            Text("エコキュートのリモコンやメーカーのアプリで、沸き増し・停止・自動などを変えると、このアプリの自動の沸き上げを休みます。" +
+                "沸き増しは終わるまで、停止は自動に戻されるまで、自動は次の昼の時間帯の始まりまで優先します。停止を優先しているあいだは、お湯が少なくなっても沸かしません。", style = MaterialTheme.typography.labelSmall)
+        }
+        Switch(checked = conf["respect_external"] != false, onCheckedChange = { vm.setServerConf("respect_external", it) })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
             Text("⏸️ 買電が多いときはお湯を沸かさない", style = MaterialTheme.typography.titleSmall)
             Text("買電が目安以上になったとき（または30分の電力が注意の値を超えそうなとき）に、エコキュートの沸き上げを一時停止し、下がったら元に戻します。" +
                 "夜の沸き上げにも効きます。お湯が足りなくなりそうなとき（残り20%未満・この1時間にたくさん使った・これから3時間に使う予想より少ない）は、買電が多くても沸かします。止めるのは長くても1時間です。", style = MaterialTheme.typography.labelSmall)

@@ -3847,7 +3847,7 @@
     const more = (v && (v.auto_now || []).length > 1) ? `（ほか${v.auto_now.length - 1}件）` : "";
     box.innerHTML = `<div class="card esum" role="button" tabindex="0" data-set="energyOpen" aria-label="電気とお湯。押すとくわしい情報を開きます">
       <div class="ekpis">${kpi.join("")}</div>
-      <div class="efoot"><span class="${warn ? "warn" : "eline"}">${esc(line)}${more}</span><span class="sp"></span>${c && c.today_yen != null ? (c.today_sell_yen > 0 && c.today_net_yen != null ? `<span class="ecost">今日 差し引き <b>${yenFmt(c.today_net_yen)}</b></span>` : `<span class="ecost">今日 <b>${yenFmt(c.today_yen)}</b></span>`) : ""}<span class="emore">くわしく ›</span></div>${boostHTML(eco)}${bathHTML()}</div>`;
+      <div class="efoot"><span class="${warn ? "warn" : "eline"}">${esc(line)}${more}</span><span class="sp"></span>${c && c.today_yen != null ? (c.today_sell_yen > 0 && c.today_net_yen != null ? `<span class="ecost">今日 差し引き <b>${yenFmt(c.today_net_yen)}</b></span>` : `<span class="ecost">今日 <b>${yenFmt(c.today_yen)}</b></span>`) : ""}<span class="emore">くわしく ›</span></div>${overrideHTML()}${boostHTML(eco)}${bathHTML()}</div>`;
   }
   // 短い知らせ（画面の下に数秒だけ出す）
   function flash(msg) {
@@ -3874,6 +3874,11 @@
     if (e.bath_state === "filling") return `<div class="eboost"><span class="eline" style="color:var(--primary)">🛁 お湯はり中</span><span class="sp"></span><button class="btn outline" data-set="bath" data-id="stop">止める</button></div>`;
     if (e.bath_state === "keeping") return `<div class="eboost"><span class="eline" style="color:var(--primary)">🛁 お風呂がわきました（保温中）</span><span class="sp"></span><button class="btn outline" data-set="bath" data-id="stop">保温をやめる</button></div>`;
     return `<div class="eboost"><span class="sp"></span><button class="btn" data-set="bath" data-id="start">🛁 お湯はり</button></div>`;
+  }
+  // リモコンなどでの沸き上げの設定を優先しているとき：アプリの自動に戻すボタン
+  function overrideHTML() {
+    const o = S.solar && S.solar.override;
+    return SERVER_MODE && o ? `<div class="eboost"><span class="eline">🎛 リモコンなどの設定を優先中：${esc(o.text)}</span><span class="sp"></span><button class="btn outline" data-set="ovClear">アプリの自動に戻す</button></div>` : "";
   }
   async function onBath(id) {
     const e = (S.solar && S.solar.eco) || {};
@@ -4996,6 +5001,7 @@
       case "solarHeat": loadSolar("/heat", { action: id }); return true;
       case "boost": onBoost(id); return true;
       case "bath": onBath(id); return true;
+      case "ovClear": loadSolar("/override/clear", {}).then(() => { flash(S.solarErr || "アプリの自動の沸き上げに戻しました"); renderESum(); }); return true;
       default: return onServerSetting(el);
     }
   }

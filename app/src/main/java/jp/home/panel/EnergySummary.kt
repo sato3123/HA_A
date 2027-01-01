@@ -146,6 +146,15 @@ private fun EnergySummaryBody(vm: MainViewModel, onOpen: () -> Unit, dense: Bool
                 }
                 Text("くわしく ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
+            // リモコンなどでの設定を優先しているとき：アプリの自動に戻すボタン
+            val ov by vm.serverOverride.collectAsState()
+            val route by vm.route.collectAsState()
+            ov?.takeIf { route?.remote != true }?.let { o ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("🎛️ リモコンなどの設定を優先中：${o.optString("text")}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.OutlinedButton(onClick = { vm.clearOverride() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("アプリの自動に戻す") }
+                }
+            }
             // お湯：今すぐ沸き増し（沸き増し中なら「自動に戻す」）
             val hp by vm.hotPlan.collectAsState()
             val prep = hp?.optJSONObject("prep")

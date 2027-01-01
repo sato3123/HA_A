@@ -1356,6 +1356,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val remoteAsk = MutableStateFlow<RemoteAsk?>(null)
     /** 家のサーバーの準備の状態と、最近の操作（設定の画面用） */
     val serverRemote = MutableStateFlow<JSONObject?>(null)
+    /** リモコン・メーカーのアプリでの沸き上げの設定を優先しているとき（家のサーバーの状態） */
+    val serverOverride = MutableStateFlow<JSONObject?>(null)
+
+    /** 優先をやめて、このアプリの自動の沸き上げに戻す */
+    fun clearOverride() = viewModelScope.launch {
+        if (serverPost("/override/clear", JSONObject())) toastRequest.tryEmit("アプリの自動の沸き上げに戻しました")
+    }
 
     private fun updateRemote() {
         val before = remoteInfo.value
@@ -3533,6 +3540,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cur = serverConf.value
         serverConf.value = conf.keys().asSequence().associateWith { k -> if (k in keepLocal && cur.containsKey(k)) cur[k] else conf.opt(k) }
         serverRemote.value = j.optJSONObject("remote")
+        serverOverride.value = j.optJSONObject("override")
         serverHeatTemp.value = j.optJSONObject("heat_temp")
         serverBath.value = j.optJSONObject("bath")
         serverAisegHa.value = j.optJSONObject("aiseg_ha")

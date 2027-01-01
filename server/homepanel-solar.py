@@ -76,6 +76,8 @@ DEFAULT_CONF = {
     "hot_extra": [],
     # 買電が多いときはお湯を沸かさない：買電が guard_kw 以上（0 なら「30分の電力」の注意の値、それも無ければ 3kW）か、
     # 30分の電力が注意の値を超えそうなときは、沸き上げを一時停止し、下がったら元に戻す
+    # リモコンやメーカーのアプリで沸き上げの設定が変えられたら、そちらを優先する（このサーバーの自動の沸き上げを休む）
+    "respect_external": True,
     "heat_guard": True, "heat_guard_kw": 0,
     # 夜の沸き上げを、できるだけ遅く（朝に近く）する：沸かしたお湯は外気との温度差に比例して冷めるので、
     # 冷める分と、その時刻の電気料金・外気温での効率（COP）から、いちばん安く済む開始時刻を選ぶ（「夜は止める」の方式のとき）
@@ -184,6 +186,7 @@ if not conf.get("demand_target_v2"):
     save_json(CONF_PATH, conf)
 state = dict({"plan": None, "log": [], "status": "準備中", "history": [], "eco": {}, "by_us": False}, **load_json(STATE_PATH, {}))
 state["history"] = []  # グラフは起動しなおすと空から
+SAVE_KEYS = ("plan", "log", "by_us", "shift_unsupported", "tank_by_us", "night_stop", "night_pending", "night_resume", "night_heat", "override", "ext")
 
 
 def log(msg):
@@ -191,7 +194,7 @@ def log(msg):
     print(line, flush=True)
     with lock:
         state["log"] = ([line] + state["log"])[:80]
-        save_json(STATE_PATH, {k: state.get(k) for k in ("plan", "log", "by_us", "shift_unsupported", "tank_by_us", "night_stop", "night_pending", "night_resume", "night_heat")})
+        save_json(STATE_PATH, {k: state.get(k) for k in SAVE_KEYS})
 
 
 # ================= ECHONET Lite =================
@@ -537,6 +540,184 @@ def tank_temp_eff():
     return float(conf.get("tank_temp") or 65), "設定" if not conf.get("tank_temp_auto", True) else "設定（エコキュートから読めないため）"
 
 
+# ================= リモコン・メーカーのアプリでの設定を優先する =================
+# このサーバーがエコキュートに送った値を覚えておき、読んだ値が「前に読んだ値」とも「送った値」とも違えば、外から変えられたとみなす。
+# 変えられたら、自動の沸き上げ（昼の沸き増し・夕方の準備・夜の沸き上げ・買電での一時停止・留守）を休む：
+#   boost  沸き増し（0x42）   → 終わるまで
+#   stop   停止（0x43）       → 自動に戻されるまで
+#   auto   自動（0x41）       → 次の昼の時間帯の始まりまで
+#   ended  このサーバーの沸き増しが途中で終わった → 1時間（人が止めたのか、エコキュートが自分で終えたのか区別できないため短く）
+#   shift / tank  夜を昼にずらす設定・タンクの運転モード → 次の昼の時間帯の始まりまで、毎日の設定だけを休む
+# アプリ（画面のボタン・外出先からの操作）での操作は、あとから押したほうとして、これを終わりにする。
+EXT_EPCS = (0xB0, 0xC7, 0xB6)
+EXT_PENDING_S = 900   # 送った値が、この時間のうちに読めなければ、反映されなかったとみなす
+OVERRIDE_TEXT = {"boost": "沸き増し（終わるまで）", "stop": "沸き上げの停止（自動に戻されるまで）", "auto": "沸き上げの自動",
+                 "ended": "沸き増しの終了", "shift": "沸き上げの時間帯の設定", "tank": "タンクの運転モード"}
+
+
+def eco_set(epc, edt):
+    """エコキュートの設定を1つ送る（沸き上げの設定は、必ずここを通す）。成功なら None"""
+    if epc in EXT_EPCS:
+        with lock:
+            t = state.setdefault("ext", None) or {}
+            state["ext"] = t
+            e = t.setdefault(f"{epc:02X}", {"seen": None})
+            e.update(want=edt[0], at=time.time(), app=False)
+    err = el.setc(conf["eco_ip"], conf["eco_eoj"], epc, edt)
+    if err and epc in EXT_EPCS and "受け付けませんでした" in err:
+        with lock:
+            state["ext"][f"{epc:02X}"]["want"] = None
+    return err
+
+
+def ext_observe(epc, v, now=None):
+    """読んだ値を前の値と比べる。外から変えられていれば (前の値, このサーバーが確かに送ってあった値か) を返す"""
+    if v is None:
+        return None
+    now = now or time.time()
+    with lock:
+        t = state.get("ext") or {}
+        state["ext"] = t
+        e = t.setdefault(f"{epc:02X}", {"seen": None})
+        old, want = e.get("seen"), e.get("want")
+        if want is not None:
+            if v == want:
+                e.update(seen=v, want=None)   # 送った値が反映された
+                return None
+            if v == old and now - e.get("at", 0) < EXT_PENDING_S:
+                return None                   # まだ反映を待っている
+            e["want"] = None
+            if old is None:
+                e["seen"] = v
+                return None
+        e["seen"] = v
+        return old if old is not None and v != old else None
+
+
+def _next_day_start(now):
+    d = now.replace(hour=int(conf["start_hour"]), minute=0, second=0, microsecond=0)
+    return (d if now < d else d + timedelta(days=1)).timestamp()
+
+
+def override_start(kind, until, now):
+    """自動の沸き上げを休み始める（エコキュートには何も送らない）"""
+    o = state.get("override")
+    with lock:
+        snap = (o or {}).get("before") or {k: state.get(k) for k in ("night_stop", "night_pending", "night_resume", "night_heat")}
+        state["override"] = {"kind": kind, "at": now.timestamp(), "until": until, "before": snap}
+        if kind not in ("shift", "tank"):
+            state.update(by_us=False, ensure=False, night_stop=False, night_pending=False, night_resume=False, night_heat=None)
+            p = state.get("prep")
+            if p and p.get("heating"):
+                p.update(heating=False, stopped_at=time.time())
+            guard.update(active=False, over=0, under=0)
+            counters["over"] = counters["buy"] = 0
+        elif kind == "tank":
+            state["tank_by_us"] = False
+    log(f"リモコンなどで設定が変えられたので、そちらを優先します：{OVERRIDE_TEXT[kind]}"
+        + (f"（{datetime.fromtimestamp(until).strftime('%m/%d %H:%M')} まで、このアプリの自動の沸き上げを休みます）" if until else "（このアプリの自動の沸き上げを休みます）"))
+
+
+def override_end(reason, restore=True, now=None):
+    """優先をやめて、このサーバーの自動の沸き上げに戻す。restore：休む前の「夜は止める」などの状態に戻す"""
+    o = state.get("override")
+    if not o:
+        return False
+    now = now or datetime.now()
+    with lock:
+        state["override"] = None
+        snap = o.get("before") or {}
+        b0 = ((state.get("ext") or {}).get("B0") or {}).get("seen")
+    log(f"自動の沸き上げに戻しました（{reason}）")
+    if o["kind"] in ("shift", "tank"):
+        return True
+    nh = snap.get("night_heat")
+    if restore and state.get("away") != "stop":
+        if snap.get("night_stop"):
+            if b0 == 0x43 or not eco_set(0xB0, b"\x43"):
+                with lock:
+                    state.update(night_stop=True, night_resume=bool(snap.get("night_resume")), night_pending=bool(snap.get("night_pending")))
+                    if nh and not nh.get("started") and nh.get("until", 0) > now.timestamp():
+                        state["night_heat"] = nh
+        elif b0 in (0x42, 0x43):
+            eco_set(0xB0, b"\x41")
+    state["away_checked"] = 0
+    # 毎日の設定の時間帯なら、今夜どう沸かすかを決め直す
+    if now.hour >= conf["plan_hour"] or now.hour < 5:
+        with lock:
+            state["plan"] = dict(state.get("plan") or {}, date=None)
+    return True
+
+
+def override_detect(eco, now=None):
+    """読んだ値から、外からの変更を見つける（eco_read のたびに呼ぶ）"""
+    now = now or datetime.now()
+    app = bool(((state.get("ext") or {}).get("B0") or {}).get("app"))
+    b0, c7, b6 = eco.get("b0"), eco.get("shift_raw"), eco.get("tank_mode")
+    old = ext_observe(0xB0, b0, now.timestamp())
+    old7, old6 = ext_observe(0xC7, c7, now.timestamp()), ext_observe(0xB6, b6, now.timestamp())
+    if not conf.get("respect_external", True):
+        return
+    o = state.get("override")
+    if old is not None:
+        kind = (o or {}).get("kind")
+        if b0 == 0x42:
+            override_start("boost", None, now)
+        elif b0 == 0x43:
+            override_start("stop", None, now)
+        elif b0 == 0x41:
+            if kind in ("boost", "stop"):
+                override_end("リモコンなどの沸き増しが終わったため" if kind == "boost" else "リモコンなどで自動に戻されたため", restore=kind == "boost", now=now)
+            elif old == 0x43:
+                override_start("auto", _next_day_start(now), now)
+            elif old == 0x42 and not app:
+                # このサーバーの沸き増しが終わった。ほぼ満タンなら、エコキュートがふつうに終えたとみなす
+                pct = remain_pct(eco)
+                if pct is None or pct < 90:
+                    override_start("ended", now.timestamp() + 3600, now)
+        return
+    if o or conf.get("night_method") == "stop" or not conf.get("shift"):
+        return  # 「夜は止める」では、時間帯の設定・タンクの運転モードは使っていない
+    # 昼のあいだに「ずらす」が終わるのは、エコキュートがその日の分を終えただけのことがあるので数えない
+    if old7 is not None and not (old7 == 0x41 and conf["start_hour"] <= now.hour < conf["plan_hour"]):
+        override_start("shift", _next_day_start(now), now)
+    elif old6 is not None:
+        override_start("tank", _next_day_start(now), now)
+
+
+def override_tick(eco, now=None):
+    """優先しているあいだの見張り。戻り値："all"＝自動の沸き上げをすべて休む／"plan"＝毎日の設定だけ休む／None"""
+    o = state.get("override")
+    if not o:
+        return None
+    now = now or datetime.now()
+    if not conf.get("respect_external", True):
+        override_end("リモコンなどの設定を優先しない設定にしたため", now=now)
+        return None
+    k = o["kind"]
+    if o.get("until") and now.timestamp() >= o["until"]:
+        override_end("優先する時間が終わったため", restore=k == "ended", now=now)
+        return None
+    if k == "boost" and eco:
+        # 終わっても「沸き増し」のままの機種：沸かしていない状態が30分続いたら、終わったとみなす
+        if eco.get("heating") is False:
+            o.setdefault("idle", now.timestamp())
+            if now.timestamp() - o["idle"] >= 1800:
+                override_end("リモコンなどの沸き増しが終わったため", now=now)
+                return None
+        else:
+            o.pop("idle", None)
+    if k == "ended" and hot_short(eco, now):
+        override_end("お湯が足りなくなりそうなため", now=now)
+        return None
+    return "plan" if k in ("shift", "tank") else "all"
+
+
+def override_public():
+    o = state.get("override")
+    return {"kind": o["kind"], "text": OVERRIDE_TEXT[o["kind"]], "at": o["at"], "until": o.get("until")} if o else None
+
+
 def eco_read():
     ip, eoj = conf["eco_ip"], conf["eco_eoj"]
     if not ip:
@@ -554,7 +735,7 @@ def eco_read():
         u16 = lambda e: int.from_bytes(v[e][:2], "big") if e in v and len(v[e]) >= 2 else None
         eco.update(heating=u8(0xB2) == 0x41 if u8(0xB2) is not None else None, manual=u8(0xB0) == 0x42 if u8(0xB0) is not None else None,
                    remain=u16(0xE1), tank=u16(0xE2), shift=u8(0xC7) == 0x41 if u8(0xC7) is not None else None,
-                   shift_raw=u8(0xC7), shift_hour=u8(0xCA), tank_mode=u8(0xB6))
+                   shift_raw=u8(0xC7), shift_hour=u8(0xCA), tank_mode=u8(0xB6), b0=u8(0xB0))
     # 沸き上げの温度（沸き上げ湯温設定値 0xB3・℃）：読めない機種もあるので別に、30分に1回だけ読む
     ht = heat_temp_state
     if v and time.time() - ht.get("tried", 0) > 1800:
@@ -586,6 +767,10 @@ def eco_read():
         eco["bath_state"] = BATH_STATES.get(bath_caps["raw"])
     with lock:
         state["eco"] = eco
+    try:
+        override_detect(eco)
+    except Exception as e:
+        print("リモコンなどでの変更の確認でエラー:", e, flush=True)
     return eco
 
 
@@ -1429,6 +1614,9 @@ def selfsuff_public():
 def auto_now():
     """いま自動で動いていること（理由つき）。ホーム画面に1行ずつ出す"""
     out = []
+    ov = override_public()
+    if ov:
+        out.append({"icon": "🎛", "text": f"リモコンなどでの設定を優先しています：{ov['text']}"})
     a = state.get("away")
     if a:
         out.append({"icon": "🧳", "text": "留守のため、お湯の沸き上げを止めています" if a == "stop" else "留守からの帰りに合わせて、お湯を沸かしています"})
@@ -3221,14 +3409,19 @@ def remote_user_name(uid):
 
 def heat_control(action):
     """今すぐ沸き増し（start）・止めて自動に戻す（auto）。うまくいかなければ理由"""
+    # アプリでの操作は、あとから押したほうとして、リモコンなどの設定の優先を終わりにする
+    if action in ("start", "auto") and state.get("override"):
+        override_end("アプリで操作したため", restore=False)
     if action == "start":
         s = eco_caps["set"]
         if s is None or 0xC0 in s:
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xC0, b"\x41")
-        err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+            eco_set(0xC0, b"\x41")
+        err = eco_set(0xB0, b"\x42")
         log("手動で沸き増しを始めました" if not err else f"手動の沸き増しができませんでした（{err}）")
         if err:
             return f"エコキュートが沸き増しを受け付けませんでした（{err}）"
+        with lock:
+            state["ext"]["B0"]["app"] = True   # アプリで始めた沸き増しが終わっても、外からの操作とはみなさない
     elif action == "auto":
         eco_auto("手動の操作")
     return None
@@ -3460,7 +3653,7 @@ def set_each(props):
         if s is not None and epc not in s:
             out[epc] = "この機種は設定に対応していません"
             continue
-        out[epc] = el.setc(conf["eco_ip"], conf["eco_eoj"], epc, edt)
+        out[epc] = eco_set(epc, edt)
     return out
 
 
@@ -3532,7 +3725,7 @@ def run_plan(manual=False):
         res.update(set_each([pp for pp in props if pp[0] == 0xC7]))
         if res.get(0xC7) and "受け付けませんでした" in res[0xC7]:
             state["shift_unsupported"] = True
-            save_json(STATE_PATH, {k: state.get(k) for k in ("plan", "log", "by_us", "shift_unsupported", "tank_by_us", "night_stop", "night_pending", "night_resume", "night_heat")})
+            save_json(STATE_PATH, {k: state.get(k) for k in SAVE_KEYS})
             log("エネルギーシフトを受け付けない機種のため、タンクの運転モードで夜の沸き上げを調整します（エコキュートの応答：" + res[0xC7] + "）")
             return tank_plan(sunny, name, eco, result)
     if res.get(0xC7):
@@ -3561,10 +3754,10 @@ def tank_plan(sunny, name, eco, result):
     remain, tank = (eco or {}).get("remain"), (eco or {}).get("tank")
     pct = remain * 100 // tank if remain is not None and tank else None
     if sunny and pct is not None and pct < 40:
-        err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB6, b"\x41")
+        err = eco_set(0xB6, b"\x41")
         return result(True, f"{name}は晴れの予報ですが、残りのお湯が少ない（{pct}%）ため、夜はいつもどおり沸かします（タンクの運転モード：標準）", sunny)
     want = 0x42 if sunny else 0x41
-    err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB6, bytes([want]))
+    err = eco_set(0xB6, bytes([want]))
     if err and "受け付けませんでした" in err:
         return result(True, unsup + f"（タンクの運転モード：{err}）", sunny)
     if err:
@@ -4168,7 +4361,7 @@ def night_heat_tick(eco, now):
     w0, w1 = night_window(now)
     if now.timestamp() > nh.get("until", 0):
         if nh.get("started") and eco.get("heating"):
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+            eco_set(0xB0, b"\x43")
         log("夜の沸き上げ：朝の時間を過ぎたので終わりにしました" + (f"（{remain}L）" if nh.get("started") else "（沸かしませんでした）"))
         state["night_heat"] = None
         return
@@ -4184,8 +4377,8 @@ def night_heat_tick(eco, now):
         if now.timestamp() >= nh["start"]:
             s_ = eco_caps["set"]
             if s_ is None or 0xC0 in s_:
-                el.setc(conf["eco_ip"], conf["eco_eoj"], 0xC0, b"\x41")
-            err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+                eco_set(0xC0, b"\x41")
+            err = eco_set(0xB0, b"\x42")
             if not err:
                 nh.update(started=True, started_at=time.time(), resent=time.time())
                 pl = nh.get("plan") or {}
@@ -4195,7 +4388,7 @@ def night_heat_tick(eco, now):
                 log(f"夜の沸き上げを始められませんでした（{err}）")
         return
     if remain >= target:
-        el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+        eco_set(0xB0, b"\x43")
         with lock:
             state["night_stop"] = True
             state["night_heat"] = None
@@ -4203,7 +4396,7 @@ def night_heat_tick(eco, now):
         return
     if not eco.get("heating") and time.time() - nh.get("resent", 0) > 600 and not guard["active"]:
         nh["resent"] = time.time()
-        el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+        eco_set(0xB0, b"\x42")
 
 
 def schedule_night_heat(sunny):
@@ -4356,8 +4549,8 @@ def prep_tick(eco, now):
             guard_release("夕方のお湯が足りないため（お湯切れを防ぐ）", cool=1800)
         s_ = eco_caps["set"]
         if s_ is None or 0xC0 in s_:
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xC0, b"\x41")
-        err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+            eco_set(0xC0, b"\x41")
+        err = eco_set(0xB0, b"\x42")
         if not err:
             st["heating"] = True
             with lock:
@@ -4384,7 +4577,7 @@ def prep_tick(eco, now):
         if remain < target and not eco.get("heating") and time.time() - st.get("resent", 0) > 600:
             # ほかの設定（「夜は止める」を自動に戻す・買電の一時停止など）で止まったときは、もう一度沸かす
             st["resent"] = time.time()
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+            eco_set(0xB0, b"\x42")
         if remain >= target or now >= end_at:
             st["heating"] = False
             st["stopped_at"] = time.time()
@@ -4411,8 +4604,8 @@ def prep_tick(eco, now):
             guard_release("夕方のお湯が足りないため（お湯切れを防ぐ）", cool=1800)
         s_ = eco_caps["set"]
         if s_ is None or 0xC0 in s_:
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xC0, b"\x41")
-        err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+            eco_set(0xC0, b"\x41")
+        err = eco_set(0xB0, b"\x42")
         if not err:
             st["heating"] = True
             with lock:
@@ -4505,7 +4698,7 @@ def guard_tick(eco, surplus, step_s):
                 log(f"買電が多い（{buy_w / 1000:.1f}kW）ですが、お湯が足りなくなりそうなので沸かし続けます（{short}）")
         elif guard["over"] >= 60 and now >= guard["cool_until"]:
             mode = b"\x42" if eco.get("manual") else b"\x41"
-            if not el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43"):
+            if not eco_set(0xB0, b"\x43"):
                 guard.update(active=True, since=now, under=0, mode=mode, buy_before=buy_w, eco_w=None, last_pause=now,
                              reason=(f"30分の電力が {d.get('projected_kw')}kW になりそう" if demand_hot and buy_w < level_kw * 1000
                                      else f"買電 {buy_w / 1000:.1f}kW"))
@@ -4521,7 +4714,7 @@ def guard_tick(eco, surplus, step_s):
     # ほかの処理で沸き上げが戻されたら、止め直す
     if eco.get("heating") and now - guard["last_pause"] > 120:
         guard["last_pause"] = now
-        el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+        eco_set(0xB0, b"\x43")
     resume_ok = buy_w + eco_w < level_kw * 1000 * 0.9 and not demand_hot
     guard["under"] = guard["under"] + step_s if resume_ok else 0
     if guard["under"] >= 300:
@@ -4538,7 +4731,7 @@ def guard_release(reason, cool=0, short=False):
     # 止めているあいだに「「夜は止める」」（目標まで沸いた・晴れの夜）になったときは、止めたままにする
     if mode == b"\x41" and state.get("night_stop"):
         mode = b"\x43"
-    err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, mode)
+    err = eco_set(0xB0, mode)
     log(f"沸き上げの一時停止をやめました（{reason}）" if not err else f"沸き上げを元に戻せませんでした（{err}）")
     guard.update(active=False, over=0, under=0, cool_until=time.time() + cool)
 
@@ -4586,7 +4779,7 @@ def stop_plan(sunny, name, eco, result):
         state["night_pending"] = False
         if conf.get("night_late") and (state.get("night_stop") or before_night()):
             # 夜はできるだけ遅く：冷める量と料金から開始時刻を決め、それまで止めておく
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+            eco_set(0xB0, b"\x43")
             state["night_stop"] = True
             state["night_resume"] = False
             pl = schedule_night_heat(False)
@@ -4598,7 +4791,7 @@ def stop_plan(sunny, name, eco, result):
                 # 夕方はまだ止めたまま。夜の沸き上げの時刻に自動へ戻す
                 resume_at_night()
                 return result(True, f"{name}は晴れない予報：夜はいつもどおり沸かします（{ns}時に沸き上げを自動に戻します。それまでは止めたまま）", False)
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41")
+            eco_set(0xB0, b"\x41")
             state["night_stop"] = False
         return result(True, f"{name}は晴れない予報：夜はいつもどおり沸かします（沸き上げ：自動）", False)
     target_pct = night_target_pct(plan_target())
@@ -4607,7 +4800,7 @@ def stop_plan(sunny, name, eco, result):
     if pct is not None and pct < target_pct:
         # まだ少ないので、夜は目標の量まで沸かしてから止める（夕方に止めていれば、夜の沸き上げの時刻まで止めたまま）
         if conf.get("night_late"):
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+            eco_set(0xB0, b"\x43")
             with lock:
                 state["night_stop"] = True
                 state["night_resume"] = False
@@ -4623,7 +4816,7 @@ def stop_plan(sunny, name, eco, result):
                 state["night_pending"] = True
                 state["plan_method"] = "stop"
         else:
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41")
+            eco_set(0xB0, b"\x41")
             with lock:
                 state["night_pending"] = True
                 state["night_stop"] = False
@@ -4631,7 +4824,7 @@ def stop_plan(sunny, name, eco, result):
         return result(True, f"{name}は晴れの予報：夜（{ns}時から）は {lit(target_pct)} まで沸かしたら止めます（いま {lit(pct)}）。"
                             f"昼の{conf['start_hour']}時から余った電気で沸かします（夕方は自動に戻さず、止めたまま）", True)
     state["night_heat"] = None
-    err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+    err = eco_set(0xB0, b"\x43")
     if err:
         return result(False, f"夜の沸き上げを止められませんでした（{EPC_NAME[0xB0]}：{err}）（10分後にもう一度試します）", True)
     with lock:
@@ -4644,7 +4837,7 @@ def stop_plan(sunny, name, eco, result):
 
 def eco_pause(reason):
     """「夜は止める」のときの沸き増しの終わり：自動に戻さず、止めたままにする（昼の高い電気で沸かさないため）"""
-    err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+    err = eco_set(0xB0, b"\x43")
     log(f"沸き増しを止めました（{reason}）" if not err else f"沸き増しを止められませんでした（{err}）")
     with lock:
         state["by_us"] = False
@@ -4656,7 +4849,7 @@ counters = {"over": 0, "buy": 0}
 def eco_auto(reason):
     if not state["eco"].get("can_manual", True):
         return
-    err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41")
+    err = eco_set(0xB0, b"\x41")
     log(f"自動の沸き上げに戻しました（{reason}）" if not err else f"自動の沸き上げに戻せませんでした（{err}）")
     with lock:
         state["by_us"] = False
@@ -4733,8 +4926,8 @@ def day_store_target(now=None):
 def eco_start(surplus):
     s = eco_caps["set"]
     if s is None or 0xC0 in s:
-        el.setc(conf["eco_ip"], conf["eco_eoj"], 0xC0, b"\x41")
-    err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+        eco_set(0xC0, b"\x41")
+    err = eco_set(0xB0, b"\x42")
     if err:
         log(f"沸き増しを始められませんでした（{err}）")
         return False
@@ -4786,27 +4979,27 @@ def away_tick(eco):
             conf["away_until"] = 0
             save_json(CONF_PATH, conf)
         if state.get("away") == "stop":
-            el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41")
+            eco_set(0xB0, b"\x41")
         state.pop("away", None)
         log("留守が終わりました（ふだんの沸き上げに戻ります）")
         return False
     if now >= reheat:
         if state.get("away") != "reheat":
-            err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41")
+            err = eco_set(0xB0, b"\x41")
             if not err:
                 state["away"] = "reheat"
                 log("留守：帰る前なので、沸き上げを自動に戻しました（お湯を沸かします）")
                 # 残りが少なければ、すぐに沸き増しする
                 pct = remain_pct(eco)
                 if pct is not None and pct < 60 and (eco or {}).get("can_manual", True):
-                    el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42")
+                    eco_set(0xB0, b"\x42")
         state["status"] = f"留守：{datetime.fromtimestamp(until).strftime('%m/%d %H:%M')} に帰る予定。お湯を沸かしています"
         return True
     # 止めておく（エコキュートのリモコンで戻されても、10分ごとに止め直す）
     if state.get("away") != "stop" or now - state.get("away_checked", 0) > 600:
         state["away_checked"] = now
         if True:
-            err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43")
+            err = eco_set(0xB0, b"\x43")
             if not err and state.get("away") != "stop":
                 state["away"] = "stop"
                 log(f"留守：{datetime.fromtimestamp(until).strftime('%m/%d %H:%M')} まで沸き上げを止めました")
@@ -4832,8 +5025,10 @@ def tick():
             state["history"] = [p for p in state["history"] if p[0] >= cut]
             state["surplus_w"] = surplus
     hot_water_track(eco)
+    # リモコンやメーカーのアプリで沸き上げの設定が変えられていたら、そちらを優先する
+    ov = override_tick(eco, now) if conf["eco_ip"] else None
     # 買電が多いときはお湯を沸かさない（だれが沸かしていても止める）
-    if conf["eco_ip"]:
+    if conf["eco_ip"] and ov != "all":
         try:
             h_ = now.hour
             guard_tick(eco, surplus, 15 if conf["enabled"] and conf["start_hour"] <= h_ < conf["end_hour"] else 60)
@@ -4843,6 +5038,9 @@ def tick():
         selfsuff_tick(surplus)
     except Exception as e:
         print("自給率の見張りでエラー:", e, flush=True)
+    if ov == "all":
+        state["status"] = f"リモコンなどでの設定を優先しています：{OVERRIDE_TEXT[state['override']['kind']]}"
+        return
     # 留守：決めた時刻まで沸き上げを止めておき、帰る前に沸かし始める（おひさま沸き上げがオフでも働く）
     if away_tick(eco):
         return
@@ -4856,7 +5054,7 @@ def tick():
     # 「夜は止める」：目標の量まで沸いたら止める
     pct0 = remain_pct(eco)
     if state.get("night_pending") and not in_window and pct0 is not None and pct0 >= night_target_pct():
-        if not el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x43"):
+        if not eco_set(0xB0, b"\x43"):
             state["night_pending"] = False
             state["night_stop"] = True
             tank = (eco or {}).get("tank")
@@ -4865,11 +5063,11 @@ def tick():
     # 1. 毎日の設定
     plan = state.get("plan") or {}
     target = plan_target().isoformat()
-    if (now.hour >= conf["plan_hour"] or now.hour < 5) and (plan.get("date") != target or (not plan.get("ok") and time.time() >= retry_at[0])):
+    if ov != "plan" and (now.hour >= conf["plan_hour"] or now.hour < 5) and (plan.get("date") != target or (not plan.get("ok") and time.time() >= retry_at[0])):
         run_plan()
     # 朝 7 時の確認
     today = date.today().isoformat()
-    if now.hour == 7 and morning_checked[0] != today and conf["shift"]:
+    if ov != "plan" and now.hour == 7 and morning_checked[0] != today and conf["shift"]:
         morning_checked[0] = today
         p = state.get("plan") or {}
         if p.get("date") == today and p.get("sunny") is not None and eco and eco.get("shift_raw") is not None and not state.get("shift_unsupported") and conf.get("night_method") != "stop":
@@ -4881,7 +5079,7 @@ def tick():
 
     # タンクの運転モードを「節約」にしていたら、昼の時間帯が終わったところで「標準」に戻す
     if state.get("tank_by_us") and now.hour >= conf["end_hour"] and now.hour < conf["plan_hour"]:
-        err = el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB6, b"\x41")
+        err = eco_set(0xB6, b"\x41")
         if not err:
             state["tank_by_us"] = False
             log("昼の時間帯が終わったので、タンクの運転モードを「標準」に戻しました")
@@ -4889,7 +5087,7 @@ def tick():
     # 「夜は止める」：夜中にお湯が減りすぎたら、止めるのをやめる（安い夜の電気で沸かす）
     pct = remain_pct(eco)
     if state.get("night_stop") and conf.get("safety_hour", 4) <= now.hour < conf["start_hour"] and pct is not None and pct < conf.get("safety_pct", 30):
-        if not el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41"):
+        if not eco_set(0xB0, b"\x41"):
             state["night_stop"] = False
             log(f"残りのお湯が少ない（{pct}%）ため、夜の沸き上げを止めるのをやめました（自動に戻しました）")
     # 夜の沸き上げ（できるだけ遅く）
@@ -4903,7 +5101,7 @@ def tick():
     tonight = (now.date() if now.hour < 12 else now.date() + timedelta(days=1)).isoformat()  # 今夜の毎日の設定の対象（翌日）
     plan_ok = (state.get("plan") or {}).get("date") == tonight and (state.get("plan") or {}).get("ok")
     if state.get("night_stop") and at_night and not state.get("night_heat") and (state.get("night_resume") or not plan_ok):
-        if not el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41"):
+        if not eco_set(0xB0, b"\x41"):
             state["night_stop"] = False
             state["night_resume"] = False
             state["by_us"] = False
@@ -4913,7 +5111,7 @@ def tick():
     # 「夜は止める」：昼の時間帯の終わる2時間前に、まだお湯が少なければ、売電が無くても沸かす（お湯切れを防ぐ保険）
     if not conf.get("hot_auto") and state.get("night_stop") and in_window and now.hour >= conf["end_hour"] - 2 and not state["by_us"] \
             and pct is not None and pct < conf.get("ensure_pct", 60) and not (eco or {}).get("heating"):
-        if not el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42"):
+        if not eco_set(0xB0, b"\x42"):
             state["by_us"] = True
             state["ensure"] = True
             log(f"残りのお湯が少ない（{pct}%）ため、売電が無くても沸き増しを始めました（お湯切れを防ぐため）")
@@ -4973,7 +5171,7 @@ def tick():
         elif eco and not eco.get("heating") and surplus >= 0 and eco.get("can_manual", True) and time.time() - state.get("day_resent", 0) > 600:
             # エコキュートが自分の決めた量で沸き増しを終えたが、まだ目標に届かず電気も余っている：もう一度沸き増し
             state["day_resent"] = time.time()
-            if not el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x42"):
+            if not eco_set(0xB0, b"\x42"):
                 log(f"まだ電気が余っているので、沸き増しを続けます（いま {eco.get('remain')}L・目標 {day_t}L：{day_how}）")
         elif counters["buy"] >= 180 and not state.get("ensure"):
             stop("電気を買い始めたため")
@@ -5151,7 +5349,7 @@ def public_state():
         return {"night_pending": bool(state.get("night_pending")), "daily": dict(sorted(energy.get("days", {}).items())[-10:]),
                 "hot_history": hot, "hot_hourly": state.get("hot_hourly"), "cost": cost_summary_safe(), "forecast": state.get("forecast"),
                 "away_until": conf.get("away_until") or 0, "away": state.get("away"), "demand": demand_state.get("last"),
-                "hot_plan": hot_plan_safe(), "bath": {k: v for k, v in (state.get("bath") or {}).items() if k != "samples"}, "heat_guard": guard_public(), "selfsuff": selfsuff_public(), "auto_now": auto_now(),
+                "hot_plan": hot_plan_safe(), "bath": {k: v for k, v in (state.get("bath") or {}).items() if k != "samples"}, "heat_guard": guard_public(), "override": override_public(), "selfsuff": selfsuff_public(), "auto_now": auto_now(),
                 "run_alert_now": {k: v for k, v in run_alert_state["last"].items()},
                 "aiseg_ha": {"count": len(aiseg_ha_state["sent"]), "error": aiseg_ha_state["error"], "at": aiseg_ha_state["at"] or None},
                 "heat_temp": {"value": heat_temp_state.get("value"), "at": heat_temp_state.get("at") or None, "error": heat_temp_state.get("error"),
@@ -5773,10 +5971,12 @@ class Api(BaseHTTPRequestHandler):
                     if b.get("reheat_hours") is not None:
                         conf["away_reheat_hours"] = max(0.0, min(24.0, float(b["reheat_hours"])))
                 save_json(CONF_PATH, conf)
+            # 留守の設定・取り消しはアプリでの操作なので、リモコンなどの設定の優先を終わりにする
+            override_end("アプリで留守を設定したため", restore=False)
             if b.get("cancel"):
                 state.pop("away", None)
                 if conf.get("eco_ip"):
-                    el.setc(conf["eco_ip"], conf["eco_eoj"], 0xB0, b"\x41")
+                    eco_set(0xB0, b"\x41")
                 log("留守を取り消しました（沸き上げを自動に戻しました）")
             else:
                 state.pop("away", None)
@@ -5862,7 +6062,12 @@ class Api(BaseHTTPRequestHandler):
             return self._ok(cost_months())
         if p == "/retry":
             log("手動で設定をやり直します")
+            override_end("アプリで設定をやり直したため", restore=False)
             run_plan(manual=True)
+            return self._ok(public_state())
+        if p == "/override/clear":
+            override_end("アプリで自動に戻したため")
+            wake.set()
             return self._ok(public_state())
         if p == "/bath":
             res, err = bath_control(b.get("action"))
