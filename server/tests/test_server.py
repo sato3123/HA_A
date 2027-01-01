@@ -50,6 +50,7 @@ class SolarTestBase(unittest.TestCase):
         cls.m = load("homepanel-solar.py", {"SOLAR_DIR": cls.dir, "HOMEPANEL_HA_URL": "http://ha.test:8123"})
 
     def setUp(self):
+        self.m["conf"]["hot_min_l"] = 0   # お湯の下限は、そのテスト（TestMinHot）だけで使う
         self.m["_auth_cache"].clear()
         self.m["_admin_cache"].clear()
         # Home Assistant の代わり：good は管理者、user は一般の人
@@ -207,6 +208,100 @@ class TestGroups(SolarTestBase):
         self.assertIsNone(cg([{"entities": ["shell_command.x"]}]))
         g = cg([{"name": "おやすみ", "entities": ["light.a", "switch.b"], "action": "nope"}])
         self.assertEqual(g[0]["action"], "off")
+
+
+class TestMinHot(SolarTestBase):
+    """お湯の残りを、決めた量より減らさない"""
+
+    def setUp(self):
+        super().setUp()
+        m = self.m
+        self.keep = {k: m[k] for k in ("el", "predict_span", "learn_draw_ratio", "heat_rate", "eco_read", "read_surplus", "run_plan", "prep_tick", "night_heat_tick", "hot_water_track")}
+        self.kconf, self.kstate = dict(m["conf"]), dict(m["state"])
+        m["el"] = self.el = FakeEl()
+        self.pred = {}
+        m["predict_span"] = lambda d, a, b: {"liters": self.pred.get(b - a, 0)}
+        m["learn_draw_ratio"] = lambda: {"r": 1.0}
+        m["heat_rate"] = lambda: (80.0, "test")
+        self.eco = {"remain": 300, "tank": 460, "heating": False, "can_manual": True}
+        m["eco_read"] = lambda: self.eco
+        m["hot_water_track"] = lambda eco: None
+        m["read_surplus"] = lambda: (-6000, "test")
+        m["run_plan"] = lambda manual=False: None
+        m["prep_tick"] = m["night_heat_tick"] = lambda eco, now: None
+        m["conf"].update(hot_min_l=100, eco_ip="192.168.1.20", eco_eoj="026B01", enabled=False, heat_guard=True, heat_guard_kw=3, away_until=0, respect_external=True)
+        m["state"].update(min_heat=None, override=None, night_stop=False, night_heat=None, prep=None, by_us=False, ext=None, away=None)
+        m["guard"].update(active=False, over=0, cool_until=0)
+
+    def tearDown(self):
+        m = self.m
+        m.update(self.keep)
+        m["conf"].clear(); m["conf"].update(self.kconf)
+        m["state"].clear(); m["state"].update(self.kstate)
+        m["guard"].update(active=False, over=0, cool_until=0)
+
+    def b0(self):
+        return [x[3][0] for x in self.el.sent if x[2] == 0xB0]
+
+    def test_starts_before_limit_and_stops_above(self):
+        m = self.m
+        m["state"]["night_stop"] = True
+        m["tick"]()
+        self.assertEqual(self.el.sent, [])
+        self.eco["remain"] = 125
+        m["tick"]()
+        self.assertEqual(self.b0(), [0x42])
+        self.assertIn("100L", m["auto_now"]()[0]["text"])
+        # 買電が多くても止めない
+        self.eco["heating"] = True
+        for _ in range(8):
+            m["tick"]()
+        self.assertFalse(m["guard"]["active"])
+        self.eco["remain"] = 181
+        m["tick"]()
+        self.assertEqual(self.b0(), [0x42, 0x43], "終わったら「夜は止める」の状態に戻す")
+        self.assertFalse(m["state"]["min_heat"]["on"])
+
+    def test_starts_early_from_forecast(self):
+        m = self.m
+        self.eco["remain"] = 260
+        # 1時間後に始めても間に合う（260+80-150=190、260+160-200=220）
+        self.pred = {1: 50, 2: 150, 3: 200}
+        self.assertIsNone(m["min_hot_check"](self.eco, datetime.now())[0])
+        # すぐに 180L 使う予想 → 80L になるので、いまから沸かす
+        self.pred = {1: 180, 2: 200, 3: 220}
+        why, goal = m["min_hot_check"](self.eco, datetime.now())
+        self.assertIn("予想", why)
+        self.assertGreaterEqual(goal, 290)
+
+    def test_manual_stop_remote_stop_away_and_off(self):
+        m = self.m
+        self.eco["remain"] = 110
+        m["tick"]()
+        m["heat_control"]("auto")
+        n = len(self.el.sent)
+        m["tick"]()
+        self.assertEqual(len(self.el.sent), n, "手で止めたら、すぐには沸かし直さない")
+        # リモコンの「停止」が優先。「自動」なら下限を守る
+        m["state"]["min_heat"] = None
+        m["state"]["override"] = {"kind": "stop", "at": time.time(), "until": None, "before": {}}
+        m["tick"]()
+        self.assertEqual(len(self.el.sent), n)
+        m["state"]["override"] = {"kind": "auto", "at": time.time(), "until": time.time() + 9999, "before": {}}
+        m["tick"]()
+        self.assertEqual(self.b0()[-1], 0x42)
+        m["state"]["min_heat"] = None
+        m["conf"]["hot_min_l"] = 0
+        n = len(self.el.sent)
+        m["tick"]()
+        self.assertEqual(len(self.el.sent), n)
+
+    def test_margin_keeps_limit(self):
+        m = self.m
+        m["conf"]["hot_margin_l"] = 50
+        self.assertEqual(m["hot_margin"](), 100)
+        m["conf"]["hot_margin_l"] = 150
+        self.assertEqual(m["hot_margin"](), 150)
 
 
 class TestExternalPriority(SolarTestBase):
@@ -1147,7 +1242,7 @@ CONFIG_SAMPLES = {
     "night_method": ("stop",), "stop_min_pct": (40,), "safety_hour": (5,), "safety_pct": (25,), "ensure_pct": (50,), "lat": (35.6,), "lon": (139.7,),
     "aiseg_url": ("http://192.168.1.216",), "aiseg_user": ("aiseg2",), "aiseg_password": ("pw-test",), "night_heat_pct": (60,),
     "hot_store_tomorrow": (False,), "hot_auto": (True,), "hot_margin_l": (120,), "prep_hour": (18,), "night_start_hour": (22,),
-    "heat_rate_lph": (150,), "heat_guard": (False,), "respect_external": (False,), "heat_guard_kw": (2.5,), "night_late": (False,), "night_end_hour": (6,), "tank_temp": (70,), "tank_temp_auto": (False,), "bath_early": (False,), "aiseg_to_ha": (False,),
+    "heat_rate_lph": (150,), "heat_guard": (False,), "respect_external": (False,), "hot_min_l": (120,), "heat_guard_kw": (2.5,), "night_late": (False,), "night_end_hour": (6,), "tank_temp": (70,), "tank_temp_auto": (False,), "bath_early": (False,), "aiseg_to_ha": (False,),
     "tank_loss_w_per_k": (1.2,), "night_late_tol_yen": (2.0,), "hot_temp_learn": (False,), "el_rescue": (False,), "el_rescue_min": (5,), "el_rescue_all": (True,), "el_rescue_repeat": (2,), "remote_enabled": (True,), "remote_eco": (True,), "remote_devices": ([{"id": "climate.el_192_168_1_12_013001", "name": "寝室"}],),
     "el_rescue_ips": (["192.168.1.30"],), "el_known_ips": (["192.168.1.12"],), "ha_token": ("token-test",),
     "climate_enabled": (True,), "climate_rules": ([{"entity": "climate.x", "enabled": True, "min": 20, "max": 26, "source": "sensor.t"}],),

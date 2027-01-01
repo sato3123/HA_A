@@ -202,6 +202,24 @@ fun HeatTempSettings(vm: MainViewModel) {
     }
 }
 
+/** 設定：お湯の残りを、この量より減らさない */
+@Composable
+private fun HotMinSettings(vm: MainViewModel) {
+    val conf by vm.serverConf.collectAsState()
+    val v = (conf["hot_min_l"] as? Number)?.toInt() ?: 100
+    val chip = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary)
+    Text("お湯を減らさない量（下限）：" + if (v > 0) "${v}L" else "使わない", style = MaterialTheme.typography.labelLarge)
+    HelpText(
+        "残りがこの量に近づくか、これから3時間の予想の使い方で下回りそうなときは、昼・夜や買電の多さに関係なく沸かし始め、下限より約80L 多くなったら止めます。" +
+            "お湯を使う速さは沸かす速さより速いので、一度にたくさん使うと下回ることがあります。リモコンなどで「停止」にしているあいだと、外出中の設定のあいだは沸かしません。",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0, 50, 100, 150, 200).forEach { l -> FilterChip(v == l, { vm.setServerConf("hot_min_l", l) }, { Text(if (l == 0) "使わない" else "${l}L") }, colors = chip) }
+    }
+    NumField(v.toDouble(), { vm.setServerConf("hot_min_l", it.toInt()) }, unit = "L", step = 10.0, min = 0.0, max = 300.0)
+}
+
 /** 設定：お湯の量を過去の使用量から自動で決める */
 @Composable
 fun HotPlanSettings(vm: MainViewModel, tank: Int?) {
@@ -212,6 +230,7 @@ fun HotPlanSettings(vm: MainViewModel, tank: Int?) {
     var dlg by remember { mutableStateOf(false) }
     if (dlg) HotExtraDialog(vm) { dlg = false }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HotMinSettings(vm)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("お湯の量を過去の使用量から自動で決める", style = MaterialTheme.typography.labelLarge)
@@ -225,7 +244,8 @@ fun HotPlanSettings(vm: MainViewModel, tank: Int?) {
         }
         if (!on) return@Column
         val margin = (conf["hot_margin_l"] as? Number)?.toInt() ?: 50
-        Text("余裕（予想に足す量）：${margin}L", style = MaterialTheme.typography.bodySmall)
+        val low = (conf["hot_min_l"] as? Number)?.toInt() ?: 100
+        Text("余裕（予想に足す量）：${margin}L" + if (low > margin) "（下限に合わせて ${low}L で計算）" else "", style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0, 50, 100, 150, 200, 250, 300, 400).forEach { v -> FilterChip(margin == v, { vm.setServerConf("hot_margin_l", v) }, { Text("${v}L") }, colors = chip) }
         }

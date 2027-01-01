@@ -4087,11 +4087,16 @@
       <input type="checkbox" data-set="nightLate" ${c.night_late !== false ? "checked" : ""}></label>` : "";
     let h = lateRow + `<label class="row" style="margin-top:6px"><span class="rt">⏸ 買電が多いときはお湯を沸かさない<div class="sub">買電が目安（${g.level_kw != null ? g.level_kw + "kW・" + esc(g.level_how || "") : "自動"}）以上か、30分の電力が注意の値を超えそうなときは沸き上げを一時停止し、下がったら戻します（最長1時間）。お湯が足りなくなりそうなとき（残り20%未満・この1時間にたくさん使った・これから3時間に使う予想より少ない）は、買電が多くても沸かします。目安は Android 版で変えられます。${g.active ? `<br><b>いま一時停止中（${esc(g.reason)}）</b>` : ""}</div></span>
       <input type="checkbox" data-set="heatGuard" ${c.heat_guard !== false ? "checked" : ""}></label>`;
+    const low = c.hot_min_l ?? 100;
+    h += `<div class="fl">お湯を減らさない量（下限）：${low > 0 ? low + "L" : "使わない"}</div>
+      <div class="note">残りがこの量に近づくか、これから3時間の予想で下回りそうなときは、時間帯や買電の多さに関係なく沸かし、下限より約80L 多くなったら止めます。一度にたくさん使うと下回ることがあります。リモコンなどの「停止」と外出中は沸かしません。</div>
+      <div class="chips">${[0, 50, 100, 150, 200].map((v) => chip(v === low, "hotMin", v, v ? v + "L" : "使わない")).join("")}</div>
+      <div class="brow" style="align-items:center">${numInputHTML("hotMinIn", low, "L", "")}</div>`;
     h += `<label class="row" style="margin-top:6px"><span class="rt">お湯の量を過去の使用量から自動で決める<div class="sub">直近4週間の同じ種類の日（平日／土日祝）から夜に使う量を予想し、夕方までに「予想＋余裕」を用意します。足りなければ間に合う時刻から沸かします。</div></span>
       <input type="checkbox" data-set="hotAuto" ${c.hot_auto ? "checked" : ""}></label>`;
     if (!c.hot_auto) return h;
     const m = c.hot_margin_l ?? 50, ph = c.prep_hour ?? 17;
-    h += `<div class="fl">余裕（予想に足す量）：${m}L</div><div class="chips">${[0, 50, 100, 150, 200, 250, 300, 400].map((v) => chip(v === m, "hotMargin", v, v + "L")).join("")}</div>
+    h += `<div class="fl">余裕（予想に足す量）：${m}L${low > m ? `（下限に合わせて ${low}L で計算）` : ""}</div><div class="chips">${[0, 50, 100, 150, 200, 250, 300, 400].map((v) => chip(v === m, "hotMargin", v, v + "L")).join("")}</div>
       <div class="brow" style="align-items:center">${numInputHTML("hotMarginIn", m, "L", "")}</div>
       <div class="fl">何時までに用意するか：${ph}時</div><div class="chips">${[15, 16, 17, 18, 19, 20].map((v) => chip(v === ph, "prepHour", v, v + "時")).join("")}</div>`;
     const e = p.evening, n = p.night, st = p.prep || {};
@@ -4383,6 +4388,8 @@
       }
       case "nightLate": loadSolar("/config", { night_late: el.checked }); return true;
       case "hotTempLearn": loadSolar("/config", { hot_temp_learn: el.checked }); return true;
+      case "hotMin": loadSolar("/config", { hot_min_l: Number(id) }); return true;
+      case "hotMinIn": { const m = (S.solar && S.solar.config && S.solar.config.hot_min_l) ?? 100; loadSolar("/config", { hot_min_l: Math.round(numFrom(el, m, 10, 0, 300)) }); return true; }
       case "hotMargin": loadSolar("/config", { hot_margin_l: Number(id) }); return true;
       case "hotMarginIn": { const m = (S.solar && S.solar.config && S.solar.config.hot_margin_l) ?? 50; loadSolar("/config", { hot_margin_l: Math.round(numFrom(el, m, 10, 0, 500)) }); return true; }
       case "prepHour": loadSolar("/config", { prep_hour: Number(id) }); return true;

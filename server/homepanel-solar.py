@@ -78,6 +78,8 @@ DEFAULT_CONF = {
     # 30分の電力が注意の値を超えそうなときは、沸き上げを一時停止し、下がったら元に戻す
     # リモコンやメーカーのアプリで沸き上げの設定が変えられたら、そちらを優先する（このサーバーの自動の沸き上げを休む）
     "respect_external": True,
+    # お湯の残りを、この量（L）より減らさないようにする（0＝使わない）
+    "hot_min_l": 100,
     "heat_guard": True, "heat_guard_kw": 0,
     # 夜の沸き上げを、できるだけ遅く（朝に近く）する：沸かしたお湯は外気との温度差に比例して冷めるので、
     # 冷める分と、その時刻の電気料金・外気温での効率（COP）から、いちばん安く済む開始時刻を選ぶ（「夜は止める」の方式のとき）
@@ -186,7 +188,7 @@ if not conf.get("demand_target_v2"):
     save_json(CONF_PATH, conf)
 state = dict({"plan": None, "log": [], "status": "準備中", "history": [], "eco": {}, "by_us": False}, **load_json(STATE_PATH, {}))
 state["history"] = []  # グラフは起動しなおすと空から
-SAVE_KEYS = ("plan", "log", "by_us", "shift_unsupported", "tank_by_us", "night_stop", "night_pending", "night_resume", "night_heat", "override", "ext")
+SAVE_KEYS = ("plan", "log", "by_us", "shift_unsupported", "tank_by_us", "night_stop", "night_pending", "night_resume", "night_heat", "override", "ext", "min_heat")
 
 
 def log(msg):
@@ -606,7 +608,7 @@ def override_start(kind, until, now):
         snap = (o or {}).get("before") or {k: state.get(k) for k in ("night_stop", "night_pending", "night_resume", "night_heat")}
         state["override"] = {"kind": kind, "at": now.timestamp(), "until": until, "before": snap}
         if kind not in ("shift", "tank"):
-            state.update(by_us=False, ensure=False, night_stop=False, night_pending=False, night_resume=False, night_heat=None)
+            state.update(by_us=False, ensure=False, night_stop=False, night_pending=False, night_resume=False, night_heat=None, min_heat=None)
             p = state.get("prep")
             if p and p.get("heating"):
                 p.update(heating=False, stopped_at=time.time())
@@ -707,6 +709,10 @@ def override_tick(eco, now=None):
                 return None
         else:
             o.pop("idle", None)
+    # 「自動に戻す」は沸かすなという意味ではないので、お湯が下限に近づいたら、こちらで沸かす（「停止」のあいだは沸かさない）
+    if k == "auto" and min_hot_check(eco, now)[0] and not (eco or {}).get("heating"):
+        override_end("お湯が決めた量より少なくなりそうなため", restore=False, now=now)
+        return None
     if k == "ended" and hot_short(eco, now):
         override_end("お湯が足りなくなりそうなため", now=now)
         return None
@@ -1617,6 +1623,9 @@ def auto_now():
     ov = override_public()
     if ov:
         out.append({"icon": "🎛", "text": f"リモコンなどでの設定を優先しています：{ov['text']}"})
+    mh = state.get("min_heat") or {}
+    if mh.get("on"):
+        out.append({"icon": "♨", "text": f"お湯を {conf.get('hot_min_l')}L より減らさないように沸かしています（{mh['target']}L まで）"})
     a = state.get("away")
     if a:
         out.append({"icon": "🧳", "text": "留守のため、お湯の沸き上げを止めています" if a == "stop" else "留守からの帰りに合わせて、お湯を沸かしています"})
@@ -3422,7 +3431,12 @@ def heat_control(action):
             return f"エコキュートが沸き増しを受け付けませんでした（{err}）"
         with lock:
             state["ext"]["B0"]["app"] = True   # アプリで始めた沸き増しが終わっても、外からの操作とはみなさない
+        state["min_heat"] = None
     elif action == "auto":
+        if (state.get("min_heat") or {}).get("on"):
+            # 手で止めたら、すぐにまた沸かし始めないように3時間休む
+            state["min_heat"] = {"on": False, "snooze": time.time() + 3 * 3600}
+            log("お湯の下限のための沸き増しを手で止めました（3時間は沸かし始めません）")
         eco_auto("手動の操作")
     return None
 
@@ -4108,6 +4122,90 @@ def heat_rate():
     return 80.0, "目安"
 
 
+def hot_margin():
+    """予想に足す余裕（L）。「〇L より減らさない」を使っているときは、予想どおり使ってもその量が残るように、少なくともその量にする"""
+    return max(int(conf.get("hot_margin_l") or 0), int(conf.get("hot_min_l") or 0))
+
+
+MIN_HOT_LEAD = 30       # 決めた量の、これだけ手前（L）から沸かし始める
+MIN_HOT_OVER = 80       # 決めた量より、これだけ多く（L）なるまで沸かす
+
+
+def min_hot_check(eco, now):
+    """「〇L より減らさない」：いま沸かし始めるべきか。(理由 or None, どこまで沸かすか L)
+    お湯を使う速さは沸かす速さ（1時間に約100L）より速いので、残りが近づいたときと、
+    これから3時間の予想の使い方に対して、1時間後に沸かし始めたのでは間に合わないときに始める"""
+    low = int(conf.get("hot_min_l") or 0)
+    remain, tank = (eco or {}).get("remain"), (eco or {}).get("tank")
+    if low <= 0 or remain is None or not tank:
+        return None, None
+    low = min(low, int(tank * 0.8))
+    need = []
+    try:
+        r = learn_draw_ratio()["r"]
+        for h in (1, 2, 3):
+            p = predict_span(now.date(), now.hour, now.hour + h)
+            need.append(round(p["liters"] * r) if p else 0)
+    except Exception as e:
+        print("お湯の下限の見込みでエラー:", e, flush=True)
+        need = [0, 0, 0]
+    rate = heat_rate()[0]
+    goal = min(int(tank * 0.95), low + MIN_HOT_OVER + max(0, round(need[2] - rate * 2)))
+    if remain < low + MIN_HOT_LEAD:
+        return f"残り {remain}L が下限の {low}L に近い", goal
+    worst = min(remain + rate * i - n for i, n in enumerate(need))
+    if worst < low:
+        return f"残り {remain}L で、これから3時間に約{need[2]}L 使う予想のため、下限の {low}L を下回りそう", max(goal, min(int(tank * 0.95), remain + MIN_HOT_LEAD))
+    return None, goal
+
+
+def min_hot_tick(eco, now):
+    """お湯の残りを、決めた量より減らさない。沸かしているあいだ True（ほかの沸き上げの制御は休む）"""
+    st = state.get("min_heat") or {}
+    if not eco or eco.get("remain") is None or not conf.get("eco_ip"):
+        return bool(st.get("on"))
+    why, goal = min_hot_check(eco, now)
+    remain, t = eco["remain"], now.timestamp()
+    if st.get("on"):
+        target = max(st["target"], goal or 0) if why else st["target"]
+        if goal is None or remain >= target:
+            with lock:
+                state["min_heat"] = {"on": False, "stopped_at": t}
+            if state.get("night_stop"):
+                eco_set(0xB0, b"\x43")
+            else:
+                eco_set(0xB0, b"\x41")
+            log(f"お湯の下限：{remain}L になったので、沸き増しを終えました")
+            return False
+        st["target"] = target
+        if not eco.get("heating") and t - st.get("sent", 0) > 600:
+            st["sent"] = t
+            eco_set(0xB0, b"\x42")
+        state["status"] = f"お湯を {conf['hot_min_l']}L より減らさないように沸かしています（いま {remain}L → {target}L）"
+        return True
+    if not why or eco.get("heating") or not eco.get("can_manual", True) or t < st.get("snooze", 0) or t - st.get("failed", 0) < 300:
+        return False
+    if (state.get("prep") or {}).get("heating") or (state.get("night_heat") or {}).get("started"):
+        return False  # ほかの沸き上げの途中（すぐ続きを沸かす）
+    if guard["active"]:
+        guard.update(active=False, over=0, under=0, cool_until=time.time() + 1800)
+        log("沸き上げの一時停止をやめました（お湯の下限を守るため）")
+    s_ = eco_caps["set"]
+    if s_ is None or 0xC0 in s_:
+        eco_set(0xC0, b"\x41")
+    err = eco_set(0xB0, b"\x42")
+    if err:
+        state["min_heat"] = dict(st, failed=t)
+        log(f"お湯の下限：沸かし始められませんでした（{err}）")
+        return False
+    with lock:
+        state["min_heat"] = {"on": True, "target": goal, "sent": t}
+        state.update(by_us=False, ensure=False)
+    log(f"お湯の下限：{why}ので、沸かし始めました（{goal}L まで）")
+    state["status"] = f"お湯を {conf['hot_min_l']}L より減らさないように沸かしています（いま {remain}L → {goal}L）"
+    return True
+
+
 def evening_need(d=None, h_from=None):
     """d（今日）の夕方に残しておくお湯：夕方（prep_hour 時）から今夜の沸き上げが始まるまでに使う予想＋余裕＋多めの日の分＋冷めて減る分。
     予想は、直近の同じ種類の日の平均と、多めの日寄りの値（上位25%）の大きい方。h_from を渡すと、その時刻からの残りの分"""
@@ -4119,7 +4217,7 @@ def evening_need(d=None, h_from=None):
         h0 = h1 - 1
     p = predict_span(d, h0, h1)
     extra, note = hot_extra_for(d, "evening")
-    margin = int(conf.get("hot_margin_l") or 0)
+    margin = hot_margin()
     # 用意する時刻から、使い終わる時刻までに冷めて減る分も足す
     day0 = datetime.combine(d, datetime.min.time())
     loss = round(loss_liters(day0 + timedelta(hours=h0), day0 + timedelta(hours=h1)) * 0.5) if conf.get("hot_temp_learn", True) else 0
@@ -4157,7 +4255,7 @@ def night_need(d):
     h1 = max(1, min(24, int(conf.get("start_hour", 9))))
     p = predict_hot(d, 0, h1)
     extra, note = hot_extra_for(d, "morning")
-    margin = int(conf.get("hot_margin_l") or 0)
+    margin = hot_margin()
     # 夜に沸かし終わってから、朝に使い終わるまでに冷めて減る分（夜の安い時間の終わりごろに沸き終わるとして）
     day0 = datetime.combine(d, datetime.min.time())
     ne = int(conf.get("night_end_hour", 7))
@@ -4348,7 +4446,7 @@ def night_heat_target(sunny):
             day0 = datetime.combine(d, datetime.min.time())
             loss = loss_liters(day0 + timedelta(hours=int(conf.get("night_end_hour", 7))), day0 + timedelta(hours=night_start_h())) * 0.5 \
                 if conf.get("hot_temp_learn", True) else 0
-            return min(int(tank * 0.98) if tank else 10 ** 6, int(p["liters"] + int(conf.get("hot_margin_l") or 0) + ex + loss))
+            return min(int(tank * 0.98) if tank else 10 ** 6, int(p["liters"] + hot_margin() + ex + loss))
     return int(tank * 0.98) if tank else None
 
 
@@ -4647,6 +4745,9 @@ def hot_short(eco, now=None):
         return None
     if remain * 100 < tank * HOT_SHORT_PCT:
         return f"残り {remain}L（{remain * 100 // tank}%）"
+    low = int(conf.get("hot_min_l") or 0)
+    if low and remain < low + MIN_HOT_LEAD:
+        return f"残り {remain}L が下限の {low}L に近い"
     cut = time.time() - 3600
     with lock:
         rs = [p[1] for p in energy.get("hot") or [] if p[0] >= cut] + [remain]
@@ -4677,6 +4778,8 @@ def guard_tick(eco, surplus, step_s):
         if guard["active"]:
             guard_release("見張りをやめたため")
         return
+    if (state.get("min_heat") or {}).get("on"):
+        return  # お湯の下限を守るために沸かしているあいだは止めない
     if (state.get("prep") or {}).get("heating"):
         # 夕方の準備（お湯が足りない）で沸かしているあいだは止めない
         if guard["active"]:
@@ -5043,7 +5146,14 @@ def tick():
         return
     # 留守：決めた時刻まで沸き上げを止めておき、帰る前に沸かし始める（おひさま沸き上げがオフでも働く）
     if away_tick(eco):
+        state["min_heat"] = None
         return
+    # お湯の残りを、決めた量より減らさない
+    try:
+        if min_hot_tick(eco, now):
+            return
+    except Exception as e:
+        print("お湯の下限の見張りでエラー:", e, flush=True)
     if not conf["enabled"]:
         state["status"] = "おひさま沸き上げはオフです"
         return
@@ -5822,6 +5932,11 @@ class Api(BaseHTTPRequestHandler):
                                       for x in ex if x["date"] >= (date.today() - timedelta(days=1)).isoformat()]
                 if "hot_margin_l" in b:
                     b["hot_margin_l"] = max(0, min(500, int(float(b["hot_margin_l"] or 0))))
+                if "hot_min_l" in b:
+                    v = b["hot_min_l"]
+                    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 300:
+                        return self._ok({"error": "お湯の下限は 0〜300L で選んでください"}, 400)
+                    b["hot_min_l"] = int(v)
                 if "start_hour" in b:
                     b["start_hour"] = max(6, min(14, int(b["start_hour"])))
                 if "el_devices" in b:
